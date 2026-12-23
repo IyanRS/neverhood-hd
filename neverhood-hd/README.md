@@ -72,6 +72,13 @@ neverhood-hd\play.cmd "D:\Neverhood"
 - Stationary parts of Klaymen can shimmer slightly while he moves
 - Only the first room has been tested
 
+## Support my work
+
+This project is free and always will be. If you'd like to help me keep working on projects like this one, you can
+[buy me a coffee on Ko-fi](https://ko-fi.com/iyanrs). Thank you!
+
+Donations go to me, not to the ScummVM project or the makers of *The Neverhood*, and they don't unlock anything.
+
 ## About this fork
 
 - This is not affiliated with or endorsed by the ScummVM project. Please don't report problems with it to them.
