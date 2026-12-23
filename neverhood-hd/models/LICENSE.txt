@@ -1,6 +1,6 @@
 neverhood-x4 is a fine-tuned version of realesr-general-x4v3 from Real-ESRGAN (https://github.com/xinntao/Real-ESRGAN).
-It may be used under the same license, which is below. No art from The Neverhood was used to train it. The textures and
-photos which were used are listed in ../training/CREDITS.txt.
+It may be used under the same license, which is below. No art from The Neverhood was used to fine-tune it. The films,
+textures and photos which were used are listed in ../training/CREDITS.txt.
 
 ------------------------------------------------------------------------------------------------------------------------
 

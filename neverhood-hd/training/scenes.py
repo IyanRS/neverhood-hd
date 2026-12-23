@@ -12,11 +12,15 @@ import glob
 import os
 import random
 import subprocess
+import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
 
 import cv2
 import numpy as np
+
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tools'))
+from bake import fill_outside  # noqa: E402, the figures must be prepared in the same way
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SIZE = 384
@@ -72,6 +76,24 @@ def slopes(height):
     return [np.clip(cv2.Sobel(height, cv2.CV_32F, dx, dy, ksize=3) / 8, -1.8, 1.8) for dx, dy in ((1, 0), (0, 1))]
 
 
+def body_part(n, r, yy, xx, joint):
+    """Like shape, but sized and placed like a part of a figure: a head, body, limb or stem next to the last part."""
+    x, y = joint
+    angle = r.uniform(0, np.pi)
+    a, b = r.uniform(0.07, 0.24) * n, r.uniform(0.02, 0.1) * n
+    if r.random() < 0.35:
+        b = a * r.uniform(0.4, 0.9)  # Head or body
+    x, y = x + a * 0.8 * np.cos(angle), y + a * 0.8 * np.sin(angle)
+    u = (xx - x) * np.cos(angle) + (yy - y) * np.sin(angle)
+    v = -(xx - x) * np.sin(angle) + (yy - y) * np.cos(angle)
+    v = v + r.uniform(-0.05, 0.05) * n * np.sin(u / a * r.uniform(1, 2.5))
+    corner = min(a, b) * r.uniform(0.3, 1)
+    du, dv = np.abs(u) - a + corner, np.abs(v) - b + corner
+    distance = np.hypot(np.maximum(du, 0), np.maximum(dv, 0)) + np.minimum(np.maximum(du, dv), 0) - corner
+    joint = np.clip(x + a * 0.8 * np.cos(angle), 0.15 * n, 0.85 * n), np.clip(y + a * 0.8 * np.sin(angle), 0.15 * n, 0.85 * n)
+    return distance, min(a, b), joint
+
+
 def shape(n, r, yy, xx):
     """Returns the distance to the outline of a random shape, negative inside, and its size."""
     kind = r.random()
@@ -92,8 +114,33 @@ def shape(n, r, yy, xx):
     return distance, min(a, b)
 
 
-def render(maps, n, r):
-    """Returns a scene as RGB."""
+def half_closed_eyes(colors, gx, gy, distance, size, mask, r, yy, xx):
+    """Adds slits whose upper part is covered by a lid, which ends in a dark horizontal line."""
+    inside = np.argwhere(distance < -size * 0.35)
+    if len(inside) == 0:
+        return colors, gx, gy
+    y, x = inside[r.randrange(len(inside))]
+    tilt, gap = r.gauss(0, 0.15), r.uniform(20, 44)
+    a, b, open_part = r.uniform(12, 26), r.uniform(3, 6), r.uniform(0.1, 0.9)
+    dark = np.array([r.uniform(10, 60), r.uniform(8, 30), r.uniform(8, 25)], np.float32)
+    for side in (0, 1):
+        u = (xx - x - side * gap) * np.cos(tilt) + (yy - y) * np.sin(tilt)
+        v = -(xx - x - side * gap) * np.sin(tilt) + (yy - y) * np.cos(tilt)
+        # v is 0 at the end of the lid and grows downwards
+        slit = np.clip(0.5 - (np.sqrt((v / (a * open_part + 3)) ** 2 + (u / b) ** 2) - 1) * b / 1.2, 0, 1) * np.clip(v + 0.5, 0, 1)
+        width = b * r.uniform(1.6, 2.6)
+        line = np.clip(1.2 - np.abs(v - (u / width) ** 2 * r.uniform(-2, 2)), 0, 1) * np.clip(width - np.abs(u), 0, 1)
+        # The lid is a small bulge above the line
+        lid = np.sqrt(np.clip(1 - (u / (width * 1.15)) ** 2 - ((v + a * 0.45) / (a * 0.5)) ** 2, 0, 1)) * b * r.uniform(0.8, 1.8)
+        lx, ly = slopes(cv2.GaussianBlur(lid.astype(np.float32), (0, 0), 1.0))
+        gx, gy = gx + lx * mask, gy + ly * mask
+        hole = (np.maximum(slit, line * r.uniform(0.6, 1)) * mask)[..., None]
+        colors = colors * (1 - hole) + dark * hole
+    return colors, gx, gy
+
+
+def render(maps, n, r, figure=False):
+    """Returns a scene as RGB. With figure, it's a figure made of clay parts, and its mask is returned too."""
     yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
 
     def clay():
@@ -102,7 +149,9 @@ def render(maps, n, r):
 
     # The wall behind everything
     height = noise(n, n / 3, r) * r.uniform(0, 18) + noise(n, n / 9, r) * r.uniform(0, 6) + noise(n, n / 22, r) * r.uniform(0, 2)
-    height = height + surface(maps, n, r) * r.uniform(0.3, 2.2)
+    # Some walls are large and almost smooth
+    plain = r.random() < 0.3
+    height = height + surface(maps, n, r) * (r.uniform(0, 0.4) if plain else r.uniform(0.3, 2.2))
     colors = np.ones((n, n, 3), np.float32) * clay()
     shadow = np.ones((n, n), np.float32)
     gx, gy = slopes(height)
@@ -113,10 +162,15 @@ def render(maps, n, r):
         direction = np.array([np.cos(turn) * np.cos(rise), np.sin(turn) * np.cos(rise), np.sin(rise)])
         lights.append((direction, r.uniform(0.5, 1.0)))
 
-    for _ in range(r.randint(1, 7)):
-        distance, size = shape(n, r, yy, xx)
-        distance = distance + noise(n, n / r.uniform(6, 18), r) * r.uniform(0, 3)
+    cover, joint = np.zeros((n, n), np.float32), (r.uniform(0.3, 0.7) * n, r.uniform(0.3, 0.7) * n)
+    for _ in range(r.randint(3, 8) if figure else r.randint(0, 3) if plain else r.randint(1, 7)):
+        if figure:
+            distance, size, joint = body_part(n, r, yy, xx, joint)
+        else:
+            distance, size = shape(n, r, yy, xx)
+        distance = distance + noise(n, n / r.uniform(6, 18), r) * r.uniform(0, 1.5 if figure else 3)
         mask = np.clip(0.5 - distance / 1.4, 0, 1)
+        cover = np.maximum(cover, mask)
         radius = r.uniform(0.25, 1.0) * size
         rounded = np.sqrt(np.clip(1 - (1 - np.clip(-distance / radius, 0, 1)) ** 2, 0, 1)) * radius * r.uniform(0.5, 1.0)
         # The first light throws a shadow
@@ -143,6 +197,8 @@ def render(maps, n, r):
                 dark = np.array([r.uniform(5, 55), r.uniform(5, 30), r.uniform(5, 25)], np.float32)
                 colors = colors * (1 - hole[..., None]) + dark * hole[..., None]
                 gx, gy = gx * (1 - hole / 2), gy * (1 - hole / 2)
+        if r.random() < 0.3:
+            colors, gx, gy = half_closed_eyes(colors, gx, gy, distance, size, mask, r, yy, xx)
 
     length = 1 / np.sqrt(gx * gx + gy * gy + 1)
     normals = np.dstack([-gx * length, -gy * length, length])
@@ -158,7 +214,8 @@ def render(maps, n, r):
     height = height.astype(np.float32)
     creases = np.clip(1 + (height - cv2.GaussianBlur(height, (0, 0), 6)) * 0.03, 0.8, 1.1)
     image = (colors * (light * creases)[..., None] * r.uniform(0.75, 1.15) + shine[..., None] * 200) / 255
-    return np.clip(275.4 * image / (1 + 0.15 * image), 0, 255).astype(np.uint8)
+    image = np.clip(275.4 * image / (1 + 0.15 * image), 0, 255).astype(np.uint8)
+    return (image, cover) if figure else image
 
 
 def degrade(image, r):
@@ -188,6 +245,34 @@ def degrade(image, r):
     return palette[indices]
 
 
+def degrade_cutout(image, mask, r):
+    """Like degrade, for a figure which is cut out and prepared by the art tool in the same way as Klaymen."""
+    n = image.shape[0] // 4
+    small = degrade(image, r)
+    solid = cv2.resize(mask, (n, n), interpolation=cv2.INTER_AREA) > r.uniform(0.35, 0.65)
+    if not solid.any():
+        return small
+    # The tool replaces the fringe along the outline with the colors next to it
+    if r.random() < 0.7:
+        depth = cv2.distanceTransform(np.pad(solid, 1).astype(np.uint8), cv2.DIST_L2, 5)[1:-1, 1:-1]
+        patches = cv2.resize(np.random.RandomState(r.randint(0, 2 ** 31 - 1)).rand(n // 4, n // 4), (n, n)) < r.uniform(0.3, 0.9)
+        fringe = solid & (depth < r.choice([1.5, 1.5, 2.5])) & patches
+        real = (solid & ~fringe).astype(np.float32)
+        weight = cv2.GaussianBlur(real, (0, 0), 0.9)
+        average = cv2.GaussianBlur(small * real[..., None], (0, 0), 0.9) / np.maximum(weight, 1e-6)[..., None]
+        replace = fringe & (weight > 0.08)
+        small = np.where(replace[..., None], average, small).round().astype(np.uint8)
+    return fill_outside(small, solid)
+
+
+def save_figure(data, seed):
+    cv2.setNumThreads(1)
+    path = f'{data}/figures/{seed:05d}.png'
+    if not os.path.exists(path):
+        image, mask = render(height_maps(data), SIZE, random.Random(seed + 500000), figure=True)
+        cv2.imwrite(path, np.dstack([image[..., ::-1], (mask * 255).astype(np.uint8)]), [cv2.IMWRITE_PNG_COMPRESSION, 1])
+
+
 def save_scene(data, seed):
     cv2.setNumThreads(1)
     path = f'{data}/scenes/{seed:05d}.png'
@@ -199,22 +284,31 @@ def save_scene(data, seed):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--data', required=True, help='folder which download.py filled')
-    parser.add_argument('--count', type=int, default=3000)
+    parser.add_argument('--count', type=int, default=5000)
+    parser.add_argument('--figures', type=int, default=3000, help='number of figures, for cut-out sprites')
     parser.add_argument('--preview', help='only write a few pairs to this picture')
     args = parser.parse_args()
     if args.preview:
         r, columns = random.Random(5), []
-        for _ in range(8):
-            scene = render(height_maps(args.data), 256, r)
-            small = cv2.resize(degrade(scene, r), (256, 256), interpolation=cv2.INTER_NEAREST)
+        for i in range(10):
+            if i < 5:
+                scene = render(height_maps(args.data), 256, r)
+                small = degrade(scene, r)
+            else:
+                scene, mask = render(height_maps(args.data), 384, r, figure=True)
+                small = degrade_cutout(scene, mask, r)
+                scene = cv2.resize((scene * mask[..., None] + 90 * (1 - mask[..., None])).astype(np.uint8), (256, 256), interpolation=cv2.INTER_AREA)
+            small = cv2.resize(small, (256, 256), interpolation=cv2.INTER_NEAREST)
             columns.append(np.vstack([scene, small]))
         cv2.imwrite(args.preview, np.hstack(columns)[..., ::-1])
         return
-    os.makedirs(f'{args.data}/scenes', exist_ok=True)
+    for folder in ('scenes', 'figures'):
+        os.makedirs(f'{args.data}/{folder}', exist_ok=True)
     start = time.time()
     with ProcessPoolExecutor(8) as pool:
         list(pool.map(functools.partial(save_scene, args.data), range(args.count), chunksize=16))
-    print(f'{args.count} scenes in {time.time() - start:.0f} s')
+        list(pool.map(functools.partial(save_figure, args.data), range(args.figures), chunksize=16))
+    print(f'{args.count} scenes and {args.figures} figures in {time.time() - start:.0f} s')
 
 
 if __name__ == '__main__':
