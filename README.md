@@ -1,85 +1,93 @@
-> [!IMPORTANT]
-> **This is an unofficial fork of ScummVM: a prototype of *The Neverhood* with high resolution art.**
-> See [neverhood-hd/README.md](neverhood-hd/README.md). You need your own copy of the game.
-> For ScummVM itself, go to [scummvm/scummvm](https://github.com/scummvm/scummvm).
+# Neverhood HD
 
-# [ScummVM README](https://www.scummvm.org/) · [![Translation status](https://translations.scummvm.org/widgets/scummvm/-/scummvm/svg-badge.svg)](https://translations.scummvm.org/engage/scummvm/?utm_source=widget) [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md#pull-requests)
+An unofficial fan experiment: *The Neverhood* (1996) with high resolution art, built on ScummVM's Neverhood engine.
 
-## About ScummVM
+This is a fork of [ScummVM](https://www.scummvm.org/). For ScummVM itself, see
+[its own README](https://github.com/scummvm/scummvm#readme).
 
-ScummVM allows you to play classic graphic point-and-click adventure games, text adventure games, and RPGs, as long as you already have the game data files. ScummVM replaces the executable files shipped with the games, which means you can now play your favorite games on all your favorite devices.
+**Status: early prototype.** The first room and all of Klaymen's main animations can be shown in HD. Every other
+room, and all videos, show the original art.
 
-So how did ScummVM get its name? Many of the famous LucasArts adventure games, such as Maniac Mansion and the Monkey Island series, were created using a utility called SCUMM (Script Creation Utility for Maniac Mansion). The ‘VM’ in ScummVM stands for Virtual Machine.
+**You need your own copy of the game.** This repository contains no game files, no art made from them and no
+screenshots. The HD art is generated on your computer, from your copy. Please don't share the generated art.
 
-While ScummVM was originally designed to run LucasArts’ SCUMM games, over time support has been added for many other games: see the full list [on our wiki](https://wiki.scummvm.org/index.php?title=Category:Supported_Games). Noteworthy titles include Broken Sword, Myst and Blade Runner, although there are countless other hidden gems to explore.
+## How it works
 
-For more information, compatibility lists, details on donating, the
-latest release, progress reports and more, please visit the ScummVM [home
-page](https://www.scummvm.org/).
+The engine keeps drawing its original 640x480, 256 color picture. When HD art is available, a second 2560x1920
+true color picture is drawn from the same render queue:
 
-## Quickstart
+- Each sprite is looked up by its resource hash and frame number. Anything without HD art falls back to the original.
+- Fades and palette changes are applied as the difference between the current palette and the one the art was made with.
+- The game logic is unchanged.
 
-For the impatient among you, here is how to get ScummVM running in five simple steps.
+The main code is in [`engines/neverhood/hdart.cpp`](engines/neverhood/hdart.cpp) and
+[`engines/neverhood/screen.cpp`](engines/neverhood/screen.cpp). To build without SDL there is also a small Windows
+window and sound backend, in `backends/graphics/null/win32-graphics.h` and `backends/mixer/null/win32-mixer.h`.
 
-1. Download ScummVM from [our website](https://www.scummvm.org/downloads/) and install it.
+## Building (Windows)
 
-2. Create a directory on your hard drive and copy the game datafiles from the original media to this directory. Repeat this for every game you want to play.
+You need Git Bash and a [MinGW-w64](https://www.mingw-w64.org/) GCC in the `PATH`. Clone into a short path.
 
-3. Start ScummVM, choose 'Add game', select the directory containing the game datafiles (do not try to select the datafiles themselves!) and press Choose.
+```bash
+./neverhood-hd/build.sh
+```
 
-4. The Game Options dialog opens to allow configuration of various settings for the game. These can be reconfigured at any time, but for now everything should be OK at the default settings.
+## Creating the HD art
 
-5. Select the game you want to play in the list, and press Start. To play a game next time, skip to step 5, unless you want to add more games.
+You need Python 3.9 or later, GCC, a Vulkan capable graphics card, and
+[Real-ESRGAN ncnn](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0). The upscaling model is included.
 
->
-> Hint:
->
-> To add multiple games in one go, click the small arrow on the 'Add game' button and choose 'Mass Add'. You are again asked to select a directory, only this time ScummVM will search through all subdirectories for supported games.
+```bash
+pip install -r neverhood-hd/tools/requirements.txt
+python neverhood-hd/tools/bake.py --game "D:/Neverhood" --upscaler realesrgan-ncnn-vulkan.exe
+```
 
+`--game` is the folder with the `.blb` files. This creates about 1,850 images and takes 2 to 4 minutes on an RTX 3060 Ti.
 
+The model, `neverhood-x4`, is a small one which was trained to undo the reduction to 256 colors. See
+[training](neverhood-hd/training/README.md) to improve it.
 
-## Reporting a bug
+The tool also repairs a few things:
 
-To report a bug, go to the ScummVM [Issue Tracker](https://bugs.scummvm.org/) and log in with your GitHub account.
+- **Room pieces**, such as the window and the door, are upscaled together with the room around them, so they fit in
+  without visible seams. Their positions are listed at the top of `neverhood-hd/tools/bake.py`.
+- **Klaymen's outline** has an olive fringe in the original art, probably from filming in front of a green screen. It
+  always uses the same few palette colors, which are replaced with the real colors next to them.
+- **His shadow** is painted into every frame as flat pixels of a single color. It's rebuilt with soft edges, sharper and
+  darker near his feet.
 
-Please make sure the bug is reproducible, and still occurs in the latest git/[Daily build](https://buildbot.scummvm.org/#/dailybuilds) version. Also check the [compatibility list](https://www.scummvm.org/compatibility/) for that game, to ensure the issue is not already known. Please do not report bugs for games that are not listed as completable on the [Supported Games](https://wiki.scummvm.org/index.php?title=Category:Supported_Games) wiki page, or on the compatibility list. We already know those games have bugs!
+## Playing
 
-Please include the following information in the bug report:
+```bat
+neverhood-hd\play.cmd "D:\Neverhood"
+```
 
-- ScummVM version (test the latest git/[Daily build](https://buildbot.scummvm.org/#/dailybuilds))
-- Bug details, including instructions for how to reproduce the bug. If possible, include log files, screenshots, and any other relevant information.
-- Game language
-- Game version (for example, talkie or floppy)
-- Platform and Compiler (for example, Win32, Linux or FreeBSD)
-- An attached saved game, if possible.
-- If this bug only occurred recently, include the last version without the bug, and the first version with the bug. That way we can fix it quicker by looking at the changes made.
+| Key | Action |
+|---|---|
+| Space | Skip the logos and parts of cutscenes |
+| F8 | Switch between HD and original art |
+| Alt+Enter | Fullscreen |
 
-Finally, please report each issue separately; do not file multiple issues on the same ticket. It is difficult to track the status of each individual bug when they aren't on their own tickets.
+## Known problems
 
-## Documentation
+- Klaymen's half closed eyes are more slanted than in the original
+- Some surfaces, such as the floor, are a little soft, and there are faint blotches on the blue window frame
+- Stationary parts of Klaymen can shimmer slightly while he moves
+- Only the first room has been tested
 
-### User documentation
+## Support my work
 
-For everything you need to know about how to use ScummVM, see our [user documentation](https://docs.scummvm.org/).
+This project is free and always will be. If you'd like to help me keep working on projects like this one, you can
+[buy me a coffee on Ko-fi](https://ko-fi.com/iyanrs). Thank you!
 
-### The ScummVM Wiki
+Donations go to me, not to the ScummVM project or the makers of *The Neverhood*, and they don't unlock anything.
 
-[The wiki](https://wiki.scummvm.org/) is the place to go for information about every game supported by ScummVM. If you're a developer, there's also some very handy information in the Developer section.
+## About this fork
 
-### Changelog
-
-Our extensive change log is available [here](NEWS.md).
-
-## SAST Tools
-
-[PVS-Studio](https://pvs-studio.com/en/pvs-studio/?utm_source=github&utm_medium=organic&utm_campaign=open_source) - static analyzer for C, C++, C#, and Java code.
-
-## Credits
-
-A massive thank you to the entire team for making the ScummVM project possible. See the credits [here](AUTHORS)!
-
------
-
-> Good Luck and Happy Adventuring\!
-> The ScummVM team.
-> <https://www.scummvm.org/>
+- This is not affiliated with or endorsed by the ScummVM project. Please don't report problems with it to them.
+- The code was written largely by an AI assistant (Claude). ScummVM's [AI guidelines](AI-GUIDELINES.md) don't
+  allow submitting code like this to them, so please don't.
+- Like ScummVM, the code is licensed under the GPLv3 or later, see [COPYING](COPYING). `neverhood-hd/tools/dcl.c` is adapted from
+  zlib's `blast.c` and keeps the zlib license.
+- The model is based on Real-ESRGAN and has its BSD license, see [models/LICENSE.txt](neverhood-hd/models/LICENSE.txt).
+- *The Neverhood* and its characters belong to their respective owners.
