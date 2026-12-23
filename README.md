@@ -1,3 +1,8 @@
+> [!IMPORTANT]
+> **This is an unofficial fork of ScummVM: a prototype of *The Neverhood* with high resolution art.**
+> See [neverhood-hd/README.md](neverhood-hd/README.md). You need your own copy of the game.
+> For ScummVM itself, go to [scummvm/scummvm](https://github.com/scummvm/scummvm).
+
 # [ScummVM README](https://www.scummvm.org/) · [![Translation status](https://translations.scummvm.org/widgets/scummvm/-/scummvm/svg-badge.svg)](https://translations.scummvm.org/engage/scummvm/?utm_source=widget) [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md#pull-requests)
 
 ## About ScummVM

@@ -51,6 +51,7 @@ enum {
 class SpriteResource {
 public:
 	SpriteResource(NeverhoodEngine *vm);
+	uint32 getFileHash() const { return _fileHash; }
 	~SpriteResource();
 	void draw(Graphics::Surface *destSurface, bool flipX, bool flipY);
 	bool load(uint32 fileHash, bool doLoadPosition = false);
@@ -60,6 +61,7 @@ public:
 	bool isRle() const { return _rle; }
 	const byte *getPixels() const { return _pixels; }
 protected:
+	uint32 _fileHash = 0;
 	NeverhoodEngine *_vm;
 	ResourceHandle _resourceHandle;
 	NDimensions _dimensions;
@@ -100,6 +102,8 @@ public:
 	void unload();
 	void clear();
 	uint getFrameCount() const { return _frames.size(); }
+	uint32 getFileHash() const { return _fileHash; }
+	bool hasRepl() const { return _replEnabled && _replOldColor != _replNewColor; }
 	const AnimFrameInfo& getFrameInfo(int16 index) const { return _frames[index]; }
 	int16 getFrameIndex(uint32 frameHash);
 	void setReplEnabled(bool value) { _replEnabled = value; }
@@ -121,6 +125,7 @@ protected:
 
 class MouseCursorResource {
 public:
+	uint32 getFileHash() const { return _currFileHash; }
 	MouseCursorResource(NeverhoodEngine *vm);
 	void load(uint32 fileHash);
 	void unload();

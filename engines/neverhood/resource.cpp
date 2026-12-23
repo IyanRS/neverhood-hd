@@ -50,6 +50,7 @@ void SpriteResource::draw(Graphics::Surface *destSurface, bool flipX, bool flipY
 bool SpriteResource::load(uint32 fileHash, bool doLoadPosition) {
 	debug(2, "SpriteResource::load(%08X)", fileHash);
 	unload();
+	_fileHash = fileHash;
 	_vm->_res->queryResource(fileHash, _resourceHandle);
 	if (_resourceHandle.isValid() && _resourceHandle.type() == kResTypeBitmap) {
 		_vm->_res->loadResource(_resourceHandle, _vm->applyResourceFixes());

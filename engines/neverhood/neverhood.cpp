@@ -91,6 +91,12 @@ Common::Error NeverhoodEngine::run() {
 	_staticData->load("neverhood.dat");
 	_gameVars = new GameVars();
 	_screen = new Screen(this);
+	if (ConfMan.hasKey("hd_art") && _screen->getHdArt().init(ConfMan.getPath("hd_art"))) {
+		const Graphics::PixelFormat format = HdArt::getFormat();
+		initGraphics(640 * kHdScale, 480 * kHdScale, &format);
+		if (_system->getScreenFormat() != format)
+			error("HD art needs a 32-bit screen");
+	}
 	_res = new ResourceMan();
 	setDebugger(new Console(this));
 
@@ -190,6 +196,10 @@ void NeverhoodEngine::mainLoop() {
 		Common::Event event;
 		Common::EventManager *eventMan = _system->getEventManager();
 		while (eventMan->pollEvent(event)) {
+			if (_screen->isHdScreen() && Common::isMouseEvent(event)) {
+				event.mouse.x /= kHdScale;
+				event.mouse.y /= kHdScale;
+			}
 			switch (event.type) {
 			case Common::EVENT_CUSTOM_ENGINE_ACTION_START:
 				_gameModule->handleKeyDown(event.customType);
@@ -197,6 +207,10 @@ void NeverhoodEngine::mainLoop() {
 			case Common::EVENT_CUSTOM_ENGINE_ACTION_END:
 				break;
 			case Common::EVENT_KEYDOWN:
+				if (event.kbd.keycode == Common::KEYCODE_F8 && _screen->isHdScreen()) {
+					_screen->toggleHdArt();
+					break;
+				}
 				_gameModule->handleKeyDown(event.kbd.keycode);
 				_gameModule->handleAsciiKey(event.kbd.ascii);
 				break;

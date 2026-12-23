@@ -26,7 +26,7 @@
 namespace Neverhood {
 
 Screen::Screen(NeverhoodEngine *vm)
-	: _vm(vm), _paletteData(nullptr), _paletteChanged(false), _smackerDecoder(nullptr),
+	: _vm(vm), _paletteData(nullptr), _paletteChanged(false), _redrawAll(false), _smackerDecoder(nullptr),
 	_yOffset(0), _fullRefresh(false), _frameDelay(0), _savedSmackerDecoder(nullptr),
 	_savedFrameDelay(0), _savedYOffset(0) {
 
@@ -55,7 +55,9 @@ void Screen::update() {
 
 	if (_fullRefresh) {
 		// NOTE When playing a fullscreen/doubled Smacker video usually a full screen refresh is needed
-		_vm->_system->copyRectToScreen((const byte*)_backScreen->getPixels(), _backScreen->pitch, 0, 0, 640, 480);
+		if (isHdScreen())
+			_hdArt.expand(*_backScreen);
+		copyToScreen(Common::Rect(640, 480));
 		_fullRefresh = false;
 		return;
 	}
@@ -87,6 +89,12 @@ void Screen::update() {
 		renderItem._refresh = true;
 	}
 
+	if (_redrawAll && isHdScreen()) {
+		// The HD screen is true color, so palette changes require a redraw
+		_microTiles->addRect(Common::Rect(640, 480));
+		_redrawAll = false;
+	}
+
 	RectangleList *updateRects = _microTiles->getRectangles();
 
 	for (RenderQueue::iterator it = _renderQueue->begin(); it != _renderQueue->end(); ++it) {
@@ -95,16 +103,40 @@ void Screen::update() {
 			blitRenderItem(renderItem, *ri);
 	}
 
+	if (isHdScreen()) {
+		if (_hdArt.isEnabled()) {
+			for (RenderQueue::iterator it = _renderQueue->begin(); it != _renderQueue->end(); ++it)
+				for (RectangleList::iterator ri = updateRects->begin(); ri != updateRects->end(); ++ri)
+					_hdArt.blit(*it, *ri);
+		} else if (!updateRects->empty()) {
+			_hdArt.expand(*_backScreen);
+		}
+	}
+
 	SWAP(_renderQueue, _prevRenderQueue);
 	_renderQueue->clear();
 
 	for (RectangleList::iterator ri = updateRects->begin(); ri != updateRects->end(); ++ri) {
-		Common::Rect &r = *ri;
-		_vm->_system->copyRectToScreen((const byte*)_backScreen->getBasePtr(r.left, r.top), _backScreen->pitch, r.left, r.top, r.width(), r.height());
+		copyToScreen(*ri);
 	}
 
 	delete updateRects;
 
+}
+
+void Screen::copyToScreen(const Common::Rect &r) {
+	if (isHdScreen()) {
+		const Graphics::Surface &hd = _hdArt.getScreen();
+		_vm->_system->copyRectToScreen(hd.getBasePtr(r.left * kHdScale, r.top * kHdScale), hd.pitch,
+			r.left * kHdScale, r.top * kHdScale, r.width() * kHdScale, r.height() * kHdScale);
+	} else {
+		_vm->_system->copyRectToScreen(_backScreen->getBasePtr(r.left, r.top), _backScreen->pitch, r.left, r.top, r.width(), r.height());
+	}
+}
+
+void Screen::toggleHdArt() {
+	_hdArt.toggle();
+	_redrawAll = true;
 }
 
 uint32 Screen::getNextFrameTime() {
@@ -168,7 +200,12 @@ void Screen::updatePalette() {
 			tempPalette[i * 3 + 1] = _paletteData[i * 4 + 1];
 			tempPalette[i * 3 + 2] = _paletteData[i * 4 + 2];
 		}
-		_vm->_system->getPaletteManager()->setPalette(tempPalette, 0, 256);
+		if (isHdScreen()) {
+			_hdArt.setPalette(_paletteData);
+			_redrawAll = true;
+		} else {
+			_vm->_system->getPaletteManager()->setPalette(tempPalette, 0, 256);
+		}
 		delete[] tempPalette;
 		_paletteChanged = false;
 	}
@@ -395,6 +432,7 @@ void Screen::queueBlit(const Graphics::Surface *surface, int16 destX, int16 dest
 	renderItem._transparent = transparent;
 	renderItem._version = version;
 	renderItem._alphaColor = alphaColor;
+	renderItem._hd = _hdArt.getBinding(surface);
 	_renderQueue->push_back(renderItem);
 
 }

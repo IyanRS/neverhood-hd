@@ -21,6 +21,7 @@
 
 #include "neverhood/mouse.h"
 #include "graphics/cursorman.h"
+#include "neverhood/screen.h"
 
 namespace Neverhood {
 
@@ -184,7 +185,11 @@ void Mouse::updateCursor() {
 		_drawOffset = _mouseCursorResource.getRect();
 		_surface->drawMouseCursorResource(_mouseCursorResource, _frameNum / 2);
 		Graphics::Surface *cursorSurface = _surface->getSurface();
-		CursorMan.replaceCursor(*cursorSurface, -_drawOffset.x, -_drawOffset.y, 0);
+		if (_vm->_screen->isHdScreen())
+			_vm->_screen->getHdArt().updateCursor(*cursorSurface, _mouseCursorResource.getFileHash(),
+				(_frameNum / 2) * 32, _mouseCursorResource.getCursorNum() * 32, -_drawOffset.x, -_drawOffset.y);
+		else
+			CursorMan.replaceCursor(*cursorSurface, -_drawOffset.x, -_drawOffset.y, 0);
 	}
 
 }

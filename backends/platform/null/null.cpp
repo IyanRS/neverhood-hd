@@ -37,6 +37,7 @@ typedef void (*sighandler_t)(int);
 // We use some stdio.h functionality here thus we need to allow some
 // symbols. Alternatively, we could simply allow everything by defining
 // FORBIDDEN_SYMBOL_ALLOW_ALL
+#define FORBIDDEN_SYMBOL_ALLOW_ALL
 #define FORBIDDEN_SYMBOL_EXCEPTION_FILE
 #define FORBIDDEN_SYMBOL_EXCEPTION_stdout
 #define FORBIDDEN_SYMBOL_EXCEPTION_stderr
@@ -59,6 +60,11 @@ typedef void (*sighandler_t)(int);
 #include "backends/events/default/default-events.h"
 #include "backends/mixer/null/null-mixer.h"
 #include "backends/graphics/null/null-graphics.h"
+#ifdef WIN32
+#include "backends/graphics/null/win32-graphics.h"
+#include "backends/mixer/null/win32-mixer.h"
+#include "backends/keymapper/hardware-input.h"
+#endif
 #include "gui/debugger.h"
 #endif
 
@@ -92,6 +98,7 @@ public:
 	virtual void getTimeAndDate(TimeDate &td, bool skipRecord = false) const;
 
 	virtual void quit();
+	Common::HardwareInputSet *getHardwareInputSet() override;
 
 	virtual void logMessage(LogMessageType::Type type, const char *message);
 
@@ -152,8 +159,16 @@ void OSystem_NULL::initBackend() {
 	_timerManager = new DefaultTimerManager();
 	_eventManager = new DefaultEventManager(this);
 	_savefileManager = new DefaultSaveFileManager();
+#ifdef WIN32
+	_graphicsManager = new Win32GraphicsManager();
+#else
 	_graphicsManager = new NullGraphicsManager();
+#endif
+#ifdef WIN32
+	_mixerManager = new Win32MixerManager();
+#else
 	_mixerManager = new NullMixerManager();
+#endif
 	// Setup and start mixer
 	_mixerManager->init();
 
@@ -164,7 +179,18 @@ void OSystem_NULL::initBackend() {
 bool OSystem_NULL::pollEvent(Common::Event &event) {
 #ifndef NULL_DRIVER_USE_FOR_TEST
 	((DefaultTimerManager *)getTimerManager())->checkTimers();
+#ifndef WIN32
 	((NullMixerManager *)_mixerManager)->update(1);
+#endif
+
+#ifdef WIN32
+	Win32GraphicsManager *window = (Win32GraphicsManager *)_graphicsManager;
+	window->pump();
+	if (!window->_events.empty()) {
+		event = window->_events.pop();
+		return true;
+	}
+#endif
 
 #ifdef POSIX
 	if (intReceived) {
@@ -189,7 +215,18 @@ bool OSystem_NULL::pollEvent(Common::Event &event) {
 }
 
 Common::MutexInternal *OSystem_NULL::createMutex() {
+#ifdef WIN32
+	return new Win32MutexInternal();
+#else
 	return new NullMutexInternal();
+#endif
+}
+
+Common::HardwareInputSet *OSystem_NULL::getHardwareInputSet() {
+	Common::CompositeHardwareInputSet *inputSet = new Common::CompositeHardwareInputSet();
+	inputSet->addHardwareInputSet(new Common::MouseHardwareInputSet(Common::defaultMouseButtons));
+	inputSet->addHardwareInputSet(new Common::KeyboardHardwareInputSet(Common::defaultKeys, Common::defaultModifiers));
+	return inputSet;
 }
 
 uint32 OSystem_NULL::getMillis(bool skipRecord) {

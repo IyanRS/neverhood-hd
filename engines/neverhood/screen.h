@@ -27,6 +27,7 @@
 #include "neverhood/neverhood.h"
 #include "neverhood/microtiles.h"
 #include "neverhood/graphics.h"
+#include "neverhood/hdart.h"
 
 namespace Video {
 	class SmackerDecoder;
@@ -43,6 +44,7 @@ struct RenderItem {
 	byte _version;
 	bool _refresh;
 	byte _alphaColor;
+	HdBinding _hd;
 	bool operator==(const RenderItem &second) const {
 		return
 			_surface == second._surface &&
@@ -80,6 +82,9 @@ public:
 	void updatePalette();
 	void clear();
 	void clearRenderQueue();
+	HdArt &getHdArt() { return _hdArt; }
+	bool isHdScreen() const { return _hdArt.getScreen().getPixels() != nullptr; }
+	void toggleHdArt();
 	void drawSurface2(const Graphics::Surface *surface, NDrawRect &drawRect, NRect &clipRect, bool transparent, byte version,
 			  const Graphics::Surface *shadowSurface = NULL, byte alphaColor = 0);
 	void drawSurface3(const Graphics::Surface *surface, int16 x, int16 y, NDrawRect &drawRect, NRect &clipRect, bool transparent, byte version);
@@ -93,6 +98,8 @@ public:
 	void blitRenderItem(const RenderItem &renderItem, const Common::Rect &clipRect);
 protected:
 	NeverhoodEngine *_vm;
+	HdArt _hdArt;
+	void copyToScreen(const Common::Rect &r);
 	MicroTileArray *_microTiles;
 	Graphics::Surface *_backScreen;
 	Video::SmackerDecoder *_smackerDecoder, *_savedSmackerDecoder;
@@ -100,6 +107,7 @@ protected:
 	int32 _frameDelay, _savedFrameDelay;
 	byte *_paletteData;
 	bool _paletteChanged;
+	bool _redrawAll;
 	int16 _yOffset, _savedYOffset;
 	bool _fullRefresh;
 	RenderQueue *_renderQueue, *_prevRenderQueue;

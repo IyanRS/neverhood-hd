@@ -1,0 +1,17 @@
+# Never commit anything made from the game's files
+/hd/
+/work/
+/saves/
+*.blb
+*.hdz
+*.smk
+*.png
+*.bmp
+*.mp4
+
+/hd.ini
+/log.txt
+/game-path.txt
+__pycache__/
+*.dll
+*.so

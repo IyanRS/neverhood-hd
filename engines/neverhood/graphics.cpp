@@ -46,6 +46,7 @@ BaseSurface::BaseSurface(NeverhoodEngine *vm, int priority, int16 width, int16 h
 }
 
 BaseSurface::~BaseSurface() {
+	_vm->_screen->getHdArt().unbind(_surface);
 	_surface->free();
 	delete _surface;
 }
@@ -64,7 +65,13 @@ void BaseSurface::draw() {
 
 void BaseSurface::clear() {
 	_surface->fillRect(Common::Rect(0, 0, _surface->w, _surface->h), 0);
+	_vm->_screen->getHdArt().unbind(_surface);
 	++_version;
+}
+
+void BaseSurface::bindHdArt(uint32 fileHash, uint frameIndex, bool flipX, bool flipY) {
+	if (_vm->_screen->isHdScreen())
+		_vm->_screen->getHdArt().bind(_surface, fileHash, frameIndex, flipX, flipY);
 }
 
 void BaseSurface::drawSpriteResource(SpriteResource &spriteResource) {
@@ -72,6 +79,7 @@ void BaseSurface::drawSpriteResource(SpriteResource &spriteResource) {
 		spriteResource.getDimensions().height <= _drawRect.height) {
 		clear();
 		spriteResource.draw(_surface, false, false);
+		bindHdArt(spriteResource.getFileHash(), 0, false, false);
 		++_version;
 	}
 }
@@ -86,6 +94,7 @@ void BaseSurface::drawSpriteResourceEx(SpriteResource &spriteResource, bool flip
 		if (_surface) {
 			clear();
 			spriteResource.draw(_surface, flipX, flipY);
+			bindHdArt(spriteResource.getFileHash(), 0, flipX, flipY);
 			++_version;
 		}
 	}
@@ -100,6 +109,8 @@ void BaseSurface::drawAnimResource(AnimResource &animResource, uint frameIndex, 
 		clear();
 		if (frameIndex < animResource.getFrameCount()) {
 			animResource.draw(frameIndex, _surface, flipX, flipY);
+			if (!animResource.hasRepl())
+				bindHdArt(animResource.getFileHash(), frameIndex, flipX, flipY);
 			++_version;
 		}
 	}
@@ -113,6 +124,8 @@ void BaseSurface::drawMouseCursorResource(MouseCursorResource &mouseCursorResour
 }
 
 void BaseSurface::copyFrom(Graphics::Surface *sourceSurface, int16 x, int16 y, NDrawRect &sourceRect) {
+	_vm->_screen->getHdArt().unbind(_surface);
+
 	// Copy a rectangle from sourceSurface, 0 is the transparent color
 	// Clipping is performed against the right/bottom border since x, y will always be >= 0
 

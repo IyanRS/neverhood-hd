@@ -1,0 +1,71 @@
+# Neverhood HD
+
+An unofficial fan experiment: *The Neverhood* (1996) with high resolution art, built on ScummVM's Neverhood engine.
+
+**Status: early prototype.** The first room and all of Klaymen's main animations can be shown in HD. Every other
+room, and all videos, show the original art.
+
+**You need your own copy of the game.** This repository contains no game files, no art made from them and no
+screenshots. The HD art is generated on your computer, from your copy. Please don't share the generated art.
+
+## How it works
+
+The engine keeps drawing its original 640x480, 256 color picture. When HD art is available, a second 2560x1920
+true color picture is drawn from the same render queue:
+
+- Each sprite is looked up by its resource hash and frame number. Anything without HD art falls back to the original.
+- Fades and palette changes are applied as the difference between the current palette and the one the art was made with.
+- The game logic is unchanged.
+
+The main code is in [`engines/neverhood/hdart.cpp`](../engines/neverhood/hdart.cpp) and
+[`engines/neverhood/screen.cpp`](../engines/neverhood/screen.cpp). To build without SDL there is also a small Windows
+window and sound backend, in `backends/graphics/null/win32-graphics.h` and `backends/mixer/null/win32-mixer.h`.
+
+## Building (Windows)
+
+You need Git Bash and a [MinGW-w64](https://www.mingw-w64.org/) GCC in the `PATH`. Clone into a short path.
+
+```bash
+./neverhood-hd/build.sh
+```
+
+## Creating the HD art
+
+You need Python 3.9 or later, a Vulkan capable graphics card, and:
+
+- [Real-ESRGAN ncnn](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0)
+- `4xNomos8kSC.bin` and `4xNomos8kSC.param`, from [Upscayl's custom models](https://github.com/upscayl/custom-models/tree/main/models)
+
+```bash
+pip install -r neverhood-hd/tools/requirements.txt
+python neverhood-hd/tools/bake.py --game "D:/Neverhood" --upscaler realesrgan-ncnn-vulkan.exe --models models
+```
+
+`--game` is the folder with the `.blb` files. This upscales about 1,850 images and takes several minutes on an RTX 3060 Ti.
+
+## Playing
+
+```bat
+neverhood-hd\play.cmd "D:\Neverhood"
+```
+
+| Key | Action |
+|---|---|
+| Space | Skip the logos and parts of cutscenes |
+| F8 | Switch between HD and original art |
+| Alt+Enter | Fullscreen |
+
+## Known problems
+
+- Faint seams where separately upscaled pieces meet, such as around the first room's window
+- Klaymen's outline is rough and his eyes are distorted in some poses
+- Only the first room has been tested
+
+## About this fork
+
+- This is not affiliated with or endorsed by the ScummVM project. Please don't report problems with it to them.
+- The code was written largely by an AI assistant (Claude). ScummVM's [AI guidelines](../AI-GUIDELINES.md) don't
+  allow submitting code like this to them, so please don't.
+- Like ScummVM, the code is licensed under the GPLv3 or later, see [COPYING](../COPYING). `tools/dcl.c` is adapted from
+  zlib's `blast.c` and keeps the zlib license.
+- *The Neverhood* and its characters belong to their respective owners.
