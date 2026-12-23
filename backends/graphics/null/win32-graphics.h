@@ -200,6 +200,13 @@ private:
 		bi.bmiHeader.biPlanes = 1;
 		bi.bmiHeader.biBitCount = 32;
 		RECT r = dest();
+		// Clear the bands around the picture, they keep their old contents otherwise
+		RECT c;
+		GetClientRect(_wnd, &c);
+		PatBlt(dc, 0, 0, r.left, c.bottom, BLACKNESS);
+		PatBlt(dc, r.left + r.right, 0, c.right - r.left - r.right, c.bottom, BLACKNESS);
+		PatBlt(dc, 0, 0, c.right, r.top, BLACKNESS);
+		PatBlt(dc, 0, r.top + r.bottom, c.right, c.bottom - r.top - r.bottom, BLACKNESS);
 		SetStretchBltMode(dc, HALFTONE);
 		SetBrushOrgEx(dc, 0, 0, nullptr);
 		StretchDIBits(dc, r.left, r.top, r.right, r.bottom, 0, 0, _present.w, _present.h, _present.getPixels(), &bi, DIB_RGB_COLORS, SRCCOPY);
