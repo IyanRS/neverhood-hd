@@ -115,3 +115,13 @@ def animation(data, file_hash):
         offset, = struct.unpack_from('<I', data, pos + 28)
         frames.append(unpack_rle(data, sprites + offset, width, height))
     return frames
+
+
+def frame_offsets(data, file_hash):
+    """Returns the (x, y) drawing offsets of an animation's frames."""
+    count, info = struct.unpack_from('<HH', data)
+    for i in range(count):
+        h, frame_count, start = struct.unpack_from('<IHH', data, 12 + 8 * i)
+        if h == file_hash:
+            return [struct.unpack_from('<hh', data, info + start + 32 * k + 6) for k in range(frame_count)]
+    return []

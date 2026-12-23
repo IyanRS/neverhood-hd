@@ -43,6 +43,15 @@ python neverhood-hd/tools/bake.py --game "D:/Neverhood" --upscaler realesrgan-nc
 
 `--game` is the folder with the `.blb` files. This upscales about 1,850 images and takes several minutes on an RTX 3060 Ti.
 
+The tool also repairs a few things:
+
+- **Room pieces**, such as the window and the door, are upscaled together with the room around them, so they fit in
+  without visible seams. Their positions are listed at the top of `bake.py`.
+- **Klaymen's outline** has an olive fringe in the original art, probably from filming in front of a green screen. It
+  always uses the same few palette colors, which are replaced with the real colors next to them.
+- **His shadow** is painted into every frame as flat pixels of a single color. It's rebuilt with soft edges, sharper and
+  darker near his feet.
+
 ## Playing
 
 ```bat
@@ -57,8 +66,8 @@ neverhood-hd\play.cmd "D:\Neverhood"
 
 ## Known problems
 
-- Faint seams where separately upscaled pieces meet, such as around the first room's window
-- Klaymen's outline is rough and his eyes are distorted in some poses
+- Klaymen's eyes are distorted in some poses
+- Stationary parts of Klaymen can shimmer slightly while he moves
 - Only the first room has been tested
 
 ## About this fork

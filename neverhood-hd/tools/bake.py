@@ -28,9 +28,23 @@ ENGINE = os.path.join(os.path.dirname(ROOT), 'engines', 'neverhood')
 SCALE, PAD = 4, 8
 
 ROOM = 0x4086520E
-SPRITES = [ROOM, 0x2080A3A8, 0x809861A6, 0x89C03848, 0x15288120, 0x8C066150, 0x6520A400]
-ANIMATIONS = [0x624C0498, 0x022C90D4, 0xC68C2299, 0x04A98C36]
+CURSOR = 0x6520A400
+# The pieces of the first room, back to front: (hash, x, y, flipped). Sprites know their own position.
+PIECES = [
+    (0xC68C2299, 320, 240, False),  # Window
+    (0x15288120, None, None, False),  # Pressed button
+    (0x8C066150, None, None, False),  # Window frame
+    (0x624C0498, 726, 440, False),  # Door
+    (0x022C90D4, 547, 206, False),  # Hammer
+    (0x809861A6, None, None, False),
+    (0x04A98C36, 150, 433, True),  # Lever
+    (0x89C03848, None, None, False),
+    (0x2080A3A8, None, None, False),
+]
+# Not used as the background of other pieces, because they disappear: the window opens, the button is only shown when pressed
+TEMPORARY = [0xC68C2299, 0x15288120]
 SHADOW = 64  # Klaymen uses the colors 1-63 in every room, 64 is his shadow
+FRINGE_COLORS = [28, 29, 30, 32, 33, 34, 35, 36, 38, 39, 40]
 
 
 def klaymen_animations():
@@ -60,53 +74,157 @@ def dedither(image, radius=1, spatial=0.9, tolerance=7.0, guide_blur=0.9):
     return cv2.cvtColor(np.clip(total / weights, 0, 255).round().astype(np.uint8), cv2.COLOR_LAB2BGR)
 
 
-def masks(pixels, opaque, shadow):
-    is_shadow = pixels == SHADOW if shadow else np.zeros(pixels.shape, bool)
-    solid = np.ones(pixels.shape, bool) if opaque else (pixels > 0) & ~is_shadow
-    return solid, is_shadow
+def fill_outside(image, solid):
+    """Continues the colors smoothly outside of the mask, so the upscaler sees neither a halo nor streaks."""
+    nearest = distance_transform_edt(~solid, return_indices=True)[1]
+    image = image[nearest[0], nearest[1]].astype(np.float32)
+    smooth = cv2.GaussianBlur(image, (0, 0), 2)
+    return np.where(solid[..., None], image, smooth).round().astype(np.uint8)
+
+
+def clean_outline(image, pixels):
+    """Removes the olive fringe which the original green screen left around Klaymen."""
+    solid = (pixels > 0) & (pixels != SHADOW)
+    depth = distance_transform_edt(solid)
+    # The fringe always has the same few colors. Inside of him they are real, so only follow them in from the outline.
+    olive = np.isin(pixels, FRINGE_COLORS)
+    fringe = olive & (depth < 1.5)
+    for limit in (2.3, 3.3):
+        fringe |= olive & (depth < limit) & (cv2.dilate(fringe.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0)
+    # Replace it with the average of the nearest real colors. Dark parts such as his fingers have none, keep those.
+    image = image.astype(np.float32)
+    real = (solid & ~fringe).astype(np.float32)
+    result, done = image.copy(), ~fringe
+    for sigma in (0.9, 1.6):
+        weight = cv2.GaussianBlur(real, (0, 0), sigma)
+        average = cv2.GaussianBlur(image * real[..., None], (0, 0), sigma) / np.maximum(weight, 1e-6)[..., None]
+        area = ~done & (weight > 0.08)
+        result[area] = average[area]
+        done |= area
+    # Take the remaining green out of the shading next to the outline
+    strength = np.clip((4.5 - depth) / 2.5, 0, 1) * solid
+    limit = np.minimum(result[..., 1], 0.54 * result[..., 2] + 0.5 * result[..., 0])
+    result[..., 1] += (limit - result[..., 1]) * strength
+    return result.round().astype(np.uint8)
+
+
+def soften(image):
+    return cv2.addWeighted(image, 0.5, dedither(image), 0.5, 0)
 
 
 def prepare(work, colors, item):
-    key, pixels, opaque, shadow = item
-    path = f'{work}/in/{key}.png'
-    if os.path.exists(path):
-        return
-    solid, _ = masks(pixels, opaque, shadow)
-    if not solid.any():
-        solid = np.ones(pixels.shape, bool)
-    image = np.pad(colors[pixels][..., ::-1], ((PAD, PAD), (PAD, PAD), (0, 0)), 'edge')
-    # Extend the edge colors outwards, otherwise the upscaler creates a halo
-    nearest = distance_transform_edt(~np.pad(solid, PAD, 'edge' if opaque else 'constant'), return_indices=True)[1]
-    image = np.ascontiguousarray(image[nearest[0], nearest[1]])
-    cv2.imwrite(path, cv2.addWeighted(image, 0.5, dedither(image), 0.5, 0), [cv2.IMWRITE_PNG_COMPRESSION, 1])
+    """Writes the upscaler's input and returns its name, which depends on the content."""
+    pixels, kind, context = item['pixels'], item['kind'], item['context']
+    if kind == 'piece':
+        image = context
+    else:
+        image = np.ascontiguousarray(np.pad(colors[pixels][..., ::-1], ((PAD, PAD), (PAD, PAD), (0, 0)), 'edge'))
+        if kind != 'room':
+            solid = np.pad((pixels > 0) & ((pixels != SHADOW) | (kind != 'klaymen')), PAD)
+            if solid.any():
+                if kind == 'klaymen':
+                    image = clean_outline(image, np.pad(pixels, PAD))
+                image = fill_outside(image, solid)
+    image = soften(image)
+    name = hashlib.md5(image.tobytes() + repr((image.shape, item['model'])).encode()).hexdigest()[:16]
+    path = f'{work}/in/{name}.png'
+    if not os.path.exists(path):
+        cv2.imwrite(path, image, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+    return name
 
 
-def smooth_mask(mask):
-    mask = cv2.GaussianBlur(np.pad(mask, PAD).astype(np.float32), (0, 0), 0.7)
+def enlarge_mask(mask, blur, mode='constant'):
+    mask = cv2.GaussianBlur(np.pad(mask, PAD, mode).astype(np.float32), (0, 0), blur)
     mask = cv2.resize(mask, None, fx=SCALE, fy=SCALE, interpolation=cv2.INTER_CUBIC)
     border = SCALE * PAD
-    return np.clip((mask - 0.5) * 3 + 0.5, 0, 1)[border:-border, border:-border]
+    return np.clip((mask - 0.5) * 3.5 + 0.5, 0, 1)[border:-border, border:-border]
+
+
+def smooth_outline(mask):
+    """Rounds off the pixel steps of an outline, but keeps parts which are too thin for that."""
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    solid = np.pad(mask, PAD).astype(np.uint8)
+    thin = solid & ~cv2.dilate(cv2.morphologyEx(solid, cv2.MORPH_OPEN, kernel), np.ones((3, 3), np.uint8))
+    thin = cv2.dilate(thin, np.ones((3, 3), np.uint8))[PAD:-PAD, PAD:-PAD] & mask
+    return np.maximum(enlarge_mask(mask, 1.25), enlarge_mask(mask, 0.7) * enlarge_mask(thin, 1.0))
+
+
+def soft_shadow(pixels):
+    """Rebuilds a soft shadow. The original has the real shadows from the set, reduced to a few pixels of one color."""
+    border = 2 * PAD
+    pixels = np.pad(pixels, border)
+    shadow = pixels == SHADOW
+    if not shadow.any():
+        return np.zeros([SCALE * (n - 2 * border) for n in pixels.shape], np.float32)
+    solid = (pixels > 0) & ~shadow
+    # Continue the shadow behind his feet, so it doesn't fade out in front of them
+    closed = cv2.morphologyEx(shadow.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 41), np.uint8)) > 0
+    shape = (shadow | (closed & solid)).astype(np.float32)
+    # Shadows get softer and lighter further away from what casts them
+    distance = np.clip(distance_transform_edt(~solid) / 40, 0, 1).astype(np.float32)
+    near = np.clip(1.5 * cv2.GaussianBlur(shape, (0, 0), 1.4, sigmaY=0.75), 0, 1)
+    far = np.clip(1.7 * cv2.GaussianBlur(shape, (0, 0), 4.0, sigmaY=1.15), 0, 1)
+    alpha = (near * (1 - distance) + far * distance) * (0.85 - 0.25 * distance)
+    # The frames are cropped tightly around the shadow, fade it out instead of cutting it off
+    width = pixels.shape[1] - 2 * border
+    x = np.arange(pixels.shape[1]) - border
+    alpha *= np.clip((np.minimum(x, width - 1 - x) + 0.5) / 4, 0, 1)
+    alpha = cv2.resize(alpha, None, fx=SCALE, fy=SCALE, interpolation=cv2.INTER_CUBIC)
+    border *= SCALE
+    return np.clip(alpha, 0, 1)[border:-border, border:-border]
 
 
 def pack(work, out, colors, item):
-    key, pixels, opaque, shadow = item
+    pixels, kind = item['pixels'], item['kind']
     border = SCALE * PAD
-    image = cv2.imread(f'{work}/up/{key}.png')[border:-border, border:-border].astype(np.float32)
+    image = cv2.imread(f"{work}/up/{item['input']}.png")[border:-border, border:-border].astype(np.float32)
     height, width = pixels.shape
-    if opaque:
+    if kind == 'room':
         alpha = np.ones(image.shape[:2], np.float32)
+    elif kind == 'piece':
+        # Pieces may be cut off by their bounding box, don't fade them out there
+        alpha = enlarge_mask(pixels > 0, 0.7, 'edge')
+    elif kind == 'cursor':
+        alpha = enlarge_mask(pixels > 0, 0.7)
     else:
-        solid, is_shadow = masks(pixels, opaque, shadow)
-        a = smooth_mask(solid)
-        s = smooth_mask(is_shadow) * (1 - a)
+        a = smooth_outline((pixels > 0) & (pixels != SHADOW))
+        s = soft_shadow(pixels) * (1 - a)
         alpha = a + s
         shadow_color = colors[SHADOW][::-1].astype(np.float32)
         image = (image * a[..., None] + shadow_color * s[..., None]) / np.maximum(alpha, 1e-3)[..., None]
     bgra = np.dstack([image, alpha * 255]).clip(0, 255).round().astype(np.uint8)
     bgra[bgra[..., 3] == 0] = 0
     data = b'NHD1' + struct.pack('<HH', width, height) + bgra.tobytes()
-    with open(f'{out}/{key}.hdz', 'wb') as f:
+    with open(f"{out}/{item['name']}.hdz", 'wb') as f:
         f.write(gzip.compress(data, 1, mtime=0))
+
+
+def room_pieces(game, colors):
+    """Yields (hash, frame, pixels, context). The context is the piece in its place in the room, with a border."""
+    behind = blb.bitmap(game.load(ROOM)[1])[0]
+    for file_hash, x, y, flipped in PIECES:
+        data = game.load(file_hash)[1]
+        if x is None:
+            frames = [(*struct.unpack_from('<hh', data, 6), blb.bitmap(data)[0])]
+        else:
+            frames = []
+            for (dx, dy), pixels in zip(blb.frame_offsets(data, file_hash), blb.animation(data, file_hash)):
+                left = x - dx - pixels.shape[1] + 1 if flipped else x + dx
+                frames.append((left, y + dy, pixels[:, ::-1] if flipped else pixels))
+        first = None
+        for frame, (left, top, pixels) in enumerate(frames):
+            room = np.pad(behind, 256, 'edge')
+            height, width = pixels.shape
+            area = room[top + 256:top + 256 + height, left + 256:left + 256 + width]
+            area[pixels > 0] = pixels[pixels > 0]
+            if first is None:
+                first = room[256:-256, 256:-256]
+            context = room[top + 256 - PAD:top + 256 + height + PAD, left + 256 - PAD:left + 256 + width + PAD]
+            if flipped:
+                context, pixels = context[:, ::-1], pixels[:, ::-1]
+            yield file_hash, frame, pixels.copy(), np.ascontiguousarray(colors[context][..., ::-1])
+        if file_hash not in TEMPORARY:
+            behind = first
 
 
 def upscale(work, args, keys):
@@ -145,27 +263,34 @@ def main():
     colors = blb.bitmap(game.load(ROOM)[1])[1].copy()
     items, index = {}, []
 
-    def add(file_hash, frame, pixels, opaque, shadow):
-        # The model is part of the key, so changing it never mixes results
-        key = hashlib.md5(pixels.tobytes() + repr((pixels.shape, opaque, args.model)).encode()).hexdigest()[:16]
-        items.setdefault(key, (key, pixels, opaque, shadow))
-        index.append(f'{file_hash:08X} {frame} {key}')
+    def add(file_hash, frame, pixels, kind, context=None):
+        content = pixels.tobytes() + repr((pixels.shape, kind)).encode()
+        if context is not None:
+            content += context.tobytes()
+        name = hashlib.md5(content).hexdigest()[:16]
+        items.setdefault(name, dict(name=name, pixels=pixels, kind=kind, context=context, model=args.model))
+        index.append(f'{file_hash:08X} {frame} {name}')
 
-    for file_hash in SPRITES:
-        add(file_hash, 0, blb.bitmap(game.load(file_hash)[1])[0], file_hash == ROOM, False)
-    for file_hash in klaymen_animations() + ANIMATIONS:
-        if file_hash not in game.entries:
-            continue
-        data = game.load(file_hash)[1]
-        for frame, pixels in enumerate(blb.animation(data, file_hash)):
-            add(file_hash, frame, pixels, False, True)
+    add(ROOM, 0, blb.bitmap(game.load(ROOM)[1])[0], 'room')
+    add(CURSOR, 0, blb.bitmap(game.load(CURSOR)[1])[0], 'cursor')
+    for file_hash, frame, pixels, context in room_pieces(game, colors):
+        add(file_hash, frame, pixels, 'piece', context)
+    for file_hash in klaymen_animations():
+        if file_hash in game.entries and file_hash not in [p[0] for p in PIECES]:
+            for frame, pixels in enumerate(blb.animation(game.load(file_hash)[1], file_hash)):
+                add(file_hash, frame, pixels, 'klaymen')
 
     print(f'{len(index)} frames, {len(items)} unique images')
-    with ProcessPoolExecutor(4) as pool:
-        list(pool.map(functools.partial(prepare, work, colors), items.values(), chunksize=16))
-    upscale(work, args, list(items))
-    with ProcessPoolExecutor(8) as pool:
-        list(pool.map(functools.partial(pack, work, out, colors), items.values(), chunksize=8))
+    images = list(items.values())
+    with ProcessPoolExecutor(6) as pool:
+        for item, name in zip(images, pool.map(functools.partial(prepare, work, colors), images, chunksize=16)):
+            item['input'] = name
+        upscale(work, args, sorted({item['input'] for item in images}))
+        list(pool.map(functools.partial(pack, work, out, colors), images, chunksize=8))
+    keep = {item['name'] for item in images}
+    for path in glob.glob(f'{out}/*.hdz'):
+        if os.path.basename(path)[:-4] not in keep:
+            os.remove(path)
     with open(f'{out}/index.txt', 'w', newline='\n') as f:
         f.write('\n'.join(index) + '\n')
     with open(f'{out}/palette.bin', 'wb') as f:
