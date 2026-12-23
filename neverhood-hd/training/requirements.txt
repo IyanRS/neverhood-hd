@@ -1,0 +1,5 @@
+numpy
+opencv-python-headless
+# Install these two with a CUDA build, see https://pytorch.org
+torch
+torchvision

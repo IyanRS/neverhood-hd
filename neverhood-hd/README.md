@@ -31,17 +31,18 @@ You need Git Bash and a [MinGW-w64](https://www.mingw-w64.org/) GCC in the `PATH
 
 ## Creating the HD art
 
-You need Python 3.9 or later, a Vulkan capable graphics card, and:
-
-- [Real-ESRGAN ncnn](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0)
-- `4xNomos8kSC.bin` and `4xNomos8kSC.param`, from [Upscayl's custom models](https://github.com/upscayl/custom-models/tree/main/models)
+You need Python 3.9 or later, GCC, a Vulkan capable graphics card, and
+[Real-ESRGAN ncnn](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0). The upscaling model is included.
 
 ```bash
 pip install -r neverhood-hd/tools/requirements.txt
-python neverhood-hd/tools/bake.py --game "D:/Neverhood" --upscaler realesrgan-ncnn-vulkan.exe --models models
+python neverhood-hd/tools/bake.py --game "D:/Neverhood" --upscaler realesrgan-ncnn-vulkan.exe
 ```
 
-`--game` is the folder with the `.blb` files. This upscales about 1,850 images and takes several minutes on an RTX 3060 Ti.
+`--game` is the folder with the `.blb` files. This creates about 1,850 images and takes 2 to 4 minutes on an RTX 3060 Ti.
+
+The model, `neverhood-x4`, is a small one which was trained to undo the reduction to 256 colors. See
+[training](training/README.md) to improve it.
 
 The tool also repairs a few things:
 
@@ -66,7 +67,8 @@ neverhood-hd\play.cmd "D:\Neverhood"
 
 ## Known problems
 
-- Klaymen's eyes are distorted in some poses
+- Klaymen's half closed eyes are more slanted than in the original
+- Some surfaces, such as the floor, are a little soft, and there are faint blotches on the blue window frame
 - Stationary parts of Klaymen can shimmer slightly while he moves
 - Only the first room has been tested
 
@@ -77,4 +79,5 @@ neverhood-hd\play.cmd "D:\Neverhood"
   allow submitting code like this to them, so please don't.
 - Like ScummVM, the code is licensed under the GPLv3 or later, see [COPYING](../COPYING). `tools/dcl.c` is adapted from
   zlib's `blast.c` and keeps the zlib license.
+- The model is based on Real-ESRGAN and has its BSD license, see [models/LICENSE.txt](models/LICENSE.txt).
 - *The Neverhood* and its characters belong to their respective owners.

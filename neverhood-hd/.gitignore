@@ -15,3 +15,6 @@
 __pycache__/
 *.dll
 *.so
+/data/
+/training/data/
+/training/runs/

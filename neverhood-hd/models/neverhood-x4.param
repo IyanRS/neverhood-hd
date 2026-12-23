@@ -1,0 +1,74 @@
+7767517
+72 73
+Input                    input_0                  0 1 data
+Split                    split_1                  1 2 data image skip
+Convolution              convolution_2            1 1 image b1 0=64 1=3 4=1 5=1 6=1728
+PReLU                    prelu_3                  1 1 b1 b2 0=64
+Convolution              convolution_4            1 1 b2 b3 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_5                  1 1 b3 b4 0=64
+Convolution              convolution_6            1 1 b4 b5 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_7                  1 1 b5 b6 0=64
+Convolution              convolution_8            1 1 b6 b7 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_9                  1 1 b7 b8 0=64
+Convolution              convolution_10           1 1 b8 b9 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_11                 1 1 b9 b10 0=64
+Convolution              convolution_12           1 1 b10 b11 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_13                 1 1 b11 b12 0=64
+Convolution              convolution_14           1 1 b12 b13 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_15                 1 1 b13 b14 0=64
+Convolution              convolution_16           1 1 b14 b15 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_17                 1 1 b15 b16 0=64
+Convolution              convolution_18           1 1 b16 b17 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_19                 1 1 b17 b18 0=64
+Convolution              convolution_20           1 1 b18 b19 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_21                 1 1 b19 b20 0=64
+Convolution              convolution_22           1 1 b20 b21 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_23                 1 1 b21 b22 0=64
+Convolution              convolution_24           1 1 b22 b23 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_25                 1 1 b23 b24 0=64
+Convolution              convolution_26           1 1 b24 b25 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_27                 1 1 b25 b26 0=64
+Convolution              convolution_28           1 1 b26 b27 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_29                 1 1 b27 b28 0=64
+Convolution              convolution_30           1 1 b28 b29 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_31                 1 1 b29 b30 0=64
+Convolution              convolution_32           1 1 b30 b31 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_33                 1 1 b31 b32 0=64
+Convolution              convolution_34           1 1 b32 b33 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_35                 1 1 b33 b34 0=64
+Convolution              convolution_36           1 1 b34 b35 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_37                 1 1 b35 b36 0=64
+Convolution              convolution_38           1 1 b36 b37 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_39                 1 1 b37 b38 0=64
+Convolution              convolution_40           1 1 b38 b39 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_41                 1 1 b39 b40 0=64
+Convolution              convolution_42           1 1 b40 b41 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_43                 1 1 b41 b42 0=64
+Convolution              convolution_44           1 1 b42 b43 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_45                 1 1 b43 b44 0=64
+Convolution              convolution_46           1 1 b44 b45 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_47                 1 1 b45 b46 0=64
+Convolution              convolution_48           1 1 b46 b47 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_49                 1 1 b47 b48 0=64
+Convolution              convolution_50           1 1 b48 b49 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_51                 1 1 b49 b50 0=64
+Convolution              convolution_52           1 1 b50 b51 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_53                 1 1 b51 b52 0=64
+Convolution              convolution_54           1 1 b52 b53 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_55                 1 1 b53 b54 0=64
+Convolution              convolution_56           1 1 b54 b55 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_57                 1 1 b55 b56 0=64
+Convolution              convolution_58           1 1 b56 b57 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_59                 1 1 b57 b58 0=64
+Convolution              convolution_60           1 1 b58 b59 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_61                 1 1 b59 b60 0=64
+Convolution              convolution_62           1 1 b60 b61 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_63                 1 1 b61 b62 0=64
+Convolution              convolution_64           1 1 b62 b63 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_65                 1 1 b63 b64 0=64
+Convolution              convolution_66           1 1 b64 b65 0=64 1=3 4=1 5=1 6=36864
+PReLU                    prelu_67                 1 1 b65 b66 0=64
+Convolution              convolution_68           1 1 b66 b67 0=48 1=3 4=1 5=1 6=27648
+PixelShuffle             pixelshuffle_69          1 1 b67 detail 0=4
+Interp                   interp_70                1 1 skip enlarged 0=1 1=4.000000e+00 2=4.000000e+00
+BinaryOp                 binaryop_71              2 1 detail enlarged output

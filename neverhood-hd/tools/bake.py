@@ -1,6 +1,6 @@
 """Creates the HD art for the first room and Klaymen from your own copy of the game.
 
-    python bake.py --game "D:/Neverhood" --upscaler realesrgan-ncnn-vulkan.exe --models models
+    python bake.py --game "D:/Neverhood" --upscaler realesrgan-ncnn-vulkan.exe
 
 Finished images are cached in the work folder, so after changing how images are
 prepared or packed only what changed is upscaled again.
@@ -15,6 +15,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 from concurrent.futures import ProcessPoolExecutor
 
 import cv2
@@ -82,9 +83,16 @@ def fill_outside(image, solid):
     return np.where(solid[..., None], image, smooth).round().astype(np.uint8)
 
 
+def body(pixels):
+    """Returns Klaymen's mask without his shadow and without fringe pixels which stick out of his outline."""
+    solid = np.pad((pixels > 0) & (pixels != SHADOW), 1)
+    neighbors = cv2.filter2D(solid.astype(np.uint8), -1, np.ones((3, 3), np.uint8), borderType=cv2.BORDER_CONSTANT) - solid
+    return (solid & ~(np.pad(np.isin(pixels, FRINGE_COLORS), 1) & (neighbors <= 4)))[1:-1, 1:-1]
+
+
 def clean_outline(image, pixels):
     """Removes the olive fringe which the original green screen left around Klaymen."""
-    solid = (pixels > 0) & (pixels != SHADOW)
+    solid = body(pixels)
     depth = distance_transform_edt(solid)
     # The fringe always has the same few colors. Inside of him they are real, so only follow them in from the outline.
     olive = np.isin(pixels, FRINGE_COLORS)
@@ -108,24 +116,21 @@ def clean_outline(image, pixels):
     return result.round().astype(np.uint8)
 
 
-def soften(image):
-    return cv2.addWeighted(image, 0.5, dedither(image), 0.5, 0)
-
-
 def prepare(work, colors, item):
     """Writes the upscaler's input and returns its name, which depends on the content."""
     pixels, kind, context = item['pixels'], item['kind'], item['context']
     if kind == 'piece':
-        image = context
+        image = dedither(context)
     else:
         image = np.ascontiguousarray(np.pad(colors[pixels][..., ::-1], ((PAD, PAD), (PAD, PAD), (0, 0)), 'edge'))
         if kind != 'room':
-            solid = np.pad((pixels > 0) & ((pixels != SHADOW) | (kind != 'klaymen')), PAD)
+            solid = np.pad(body(pixels) if kind == 'klaymen' else pixels > 0, PAD)
             if solid.any():
                 if kind == 'klaymen':
                     image = clean_outline(image, np.pad(pixels, PAD))
                 image = fill_outside(image, solid)
-    image = soften(image)
+        else:
+            image = dedither(image)
     name = hashlib.md5(image.tobytes() + repr((image.shape, item['model'])).encode()).hexdigest()[:16]
     path = f'{work}/in/{name}.png'
     if not os.path.exists(path):
@@ -146,7 +151,18 @@ def smooth_outline(mask):
     solid = np.pad(mask, PAD).astype(np.uint8)
     thin = solid & ~cv2.dilate(cv2.morphologyEx(solid, cv2.MORPH_OPEN, kernel), np.ones((3, 3), np.uint8))
     thin = cv2.dilate(thin, np.ones((3, 3), np.uint8))[PAD:-PAD, PAD:-PAD] & mask
-    return np.maximum(enlarge_mask(mask, 1.25), enlarge_mask(mask, 0.7) * enlarge_mask(thin, 1.0))
+    smooth = np.maximum(enlarge_mask(mask, 1.25), enlarge_mask(mask, 0.7) * enlarge_mask(thin, 1.0))
+    # Don't fill notches, such as between the stem and his head
+    return np.minimum(smooth, np.clip(enlarge(mask.astype(np.float32), 0.6, 'constant') * 3.5 - 0.95, 0, 1))
+
+
+def enlarge(image, blur=0.0, mode='edge'):
+    image = np.pad(image, [(PAD, PAD), (PAD, PAD)] + [(0, 0)] * (image.ndim - 2), mode).astype(np.float32)
+    if blur:
+        image = cv2.GaussianBlur(image, (0, 0), blur)
+    image = cv2.resize(image, None, fx=SCALE, fy=SCALE, interpolation=cv2.INTER_CUBIC)
+    border = SCALE * PAD
+    return image[border:-border, border:-border]
 
 
 def soft_shadow(pixels):
@@ -187,7 +203,7 @@ def pack(work, out, colors, item):
     elif kind == 'cursor':
         alpha = enlarge_mask(pixels > 0, 0.7)
     else:
-        a = smooth_outline((pixels > 0) & (pixels != SHADOW))
+        a = smooth_outline(body(pixels))
         s = soft_shadow(pixels) * (1 - a)
         alpha = a + s
         shadow_color = colors[SHADOW][::-1].astype(np.float32)
@@ -230,18 +246,20 @@ def room_pieces(game, colors):
 def upscale(work, args, keys):
     todo = [k for k in keys if not os.path.exists(f'{work}/up/{k}.png')]
     batch, result = f'{work}/batch', f'{work}/batch-out'
-    # Small batches, the upscaler slows down badly when it runs out of video memory
-    for i in range(0, len(todo), 150):
+    # In batches, the upscaler slows down badly when it runs out of video memory
+    for i in range(0, len(todo), 400):
         for folder in (batch, result):
             shutil.rmtree(folder, ignore_errors=True)
             os.makedirs(folder)
-        for k in todo[i:i + 150]:
+        for k in todo[i:i + 400]:
             shutil.copy(f'{work}/in/{k}.png', batch)
         subprocess.run([args.upscaler, '-i', batch, '-o', result, '-n', args.model, '-m', args.models,
-                        '-s', str(SCALE), '-t', '200', '-j', '1:1:3'], check=True, stderr=subprocess.DEVNULL)
+                        '-s', str(SCALE), '-t', '1024', '-j', '1:1:4'], check=True, stderr=subprocess.DEVNULL)
+        if len(os.listdir(result)) < len(todo[i:i + 400]):
+            sys.exit('The upscaler failed, does this computer have a graphics card with Vulkan?')
         for path in glob.glob(f'{result}/*.png'):
             shutil.move(path, f'{work}/up/{os.path.basename(path)}')
-        print(f'Upscaled {min(i + 150, len(todo))} of {len(todo)}', flush=True)
+        print(f'Upscaled {min(i + 400, len(todo))} of {len(todo)}', flush=True)
     for folder in (batch, result):
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -250,8 +268,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--game', required=True, help='folder with the .blb files')
     parser.add_argument('--upscaler', required=True, help='path to realesrgan-ncnn-vulkan')
-    parser.add_argument('--models', required=True, help='folder with the model')
-    parser.add_argument('--model', default='4xNomos8kSC')
+    parser.add_argument('--models', default=os.path.join(ROOT, 'models'), help='folder with the model')
+    parser.add_argument('--model', default='neverhood-x4')
     parser.add_argument('--work', default=os.path.join(ROOT, 'work'))
     parser.add_argument('--out', default=os.path.join(ROOT, 'hd'))
     args = parser.parse_args()
@@ -261,6 +279,8 @@ def main():
 
     game = blb.Game(args.game)
     colors = blb.bitmap(game.load(ROOM)[1])[1].copy()
+    with open(os.path.join(args.models, args.model + '.bin'), 'rb') as f:
+        model = hashlib.md5(f.read()).hexdigest()  # Part of the cache key, a retrained model may have the same name
     items, index = {}, []
 
     def add(file_hash, frame, pixels, kind, context=None):
@@ -268,7 +288,7 @@ def main():
         if context is not None:
             content += context.tobytes()
         name = hashlib.md5(content).hexdigest()[:16]
-        items.setdefault(name, dict(name=name, pixels=pixels, kind=kind, context=context, model=args.model))
+        items.setdefault(name, dict(name=name, pixels=pixels, kind=kind, context=context, model=model))
         index.append(f'{file_hash:08X} {frame} {name}')
 
     add(ROOM, 0, blb.bitmap(game.load(ROOM)[1])[0], 'room')
