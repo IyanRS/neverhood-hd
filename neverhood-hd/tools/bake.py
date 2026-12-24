@@ -46,6 +46,7 @@ PIECES = [
 TEMPORARY = [0xC68C2299, 0x15288120]
 SHADOW = 64  # Klaymen uses the colors 1-63 in every room, 64 is his shadow
 FRINGE_COLORS = [28, 29, 30, 32, 33, 34, 35, 36, 38, 39, 40]
+STEM_BROWNS = np.float32([[5, 5, 12], [11, 19, 35], [22, 24, 55], [35, 40, 80], [62, 67, 107], [90, 99, 140]])  # BGR
 
 
 def klaymen_animations():
@@ -78,9 +79,8 @@ def body(pixels, keep_corners=False):
     return (solid & ~loose)[1:-1, 1:-1]
 
 
-def clean_outline(image, pixels):
+def clean_outline(image, pixels, solid):
     """Removes the olive fringe which the original green screen left around Klaymen."""
-    solid = body(pixels)
     depth = distance_transform_edt(solid)
     # The fringe always has the same few colors. Inside of him they are real, so only follow them in from the outline.
     olive = np.isin(pixels, FRINGE_COLORS)
@@ -104,6 +104,52 @@ def clean_outline(image, pixels):
     return result.round().astype(np.uint8)
 
 
+def brightness(image):
+    return image.astype(np.float32) @ np.float32([0.114, 0.587, 0.299])
+
+
+def find_stem(pixels, colors):
+    """Returns the mask of the stem on Klaymen's head, or None if it can't be told apart in this frame."""
+    solid, image = body(pixels), colors[pixels][..., ::-1].astype(np.float32)
+    if pixels.shape[0] < 60 or solid.sum() < 400:
+        return None
+    light, top = brightness(image), np.flatnonzero(solid.any(1))[0]
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((solid & (light < 92)).astype(np.uint8), connectivity=4)
+    found = [i for i, (x, y, w, h, area) in enumerate(stats)
+             if i and y <= top + 3 and 18 <= area <= 140 and w <= 26 and h <= 22]
+    if not found:
+        return None
+    stem = labels == max(found, key=lambda i: stats[i][4])
+    # Pixels which are surrounded by it belong to it, single ones which stick into the head don't
+    around = functools.partial(cv2.filter2D, ddepth=-1, kernel=np.ones((3, 3), np.uint8), borderType=cv2.BORDER_CONSTANT)
+    for _ in range(2):
+        count = around(stem.astype(np.uint8))
+        stem = solid & ((stem & (count >= 4)) | (~stem & (count * 2 > around(solid.astype(np.uint8))) & (light < 150)))
+    if stem.sum() < 15:
+        return None
+    # So do light spots which aren't connected to the head
+    count, labels, stats, _ = cv2.connectedComponentsWithStats((solid & ~stem).astype(np.uint8), connectivity=4)
+    if count < 2:
+        return None
+    near = cv2.dilate(stem.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    head = 1 + stats[1:, 4].argmax()
+    for i in range(1, count):
+        if i != head and stats[i][4] <= 12 and near[labels == i].any():
+            stem = stem | (labels == i)
+    # It's brown and stands on something of the color of his skin
+    below = near & (labels == head)
+    if not below.any() or image[below][:, 2].mean() < image[below][:, 0].mean() + 15:
+        return None
+    return stem
+
+
+def brown_stem(image, pixels, stem):
+    """Most of the stem is as thin as the green fringe. Replaces the green with brown of the same brightness."""
+    light, known = np.maximum(brightness(image), 16), brightness(STEM_BROWNS)
+    brown = np.dstack([np.interp(light, known, STEM_BROWNS[:, i]) for i in range(3)])
+    return np.where((stem & np.isin(pixels, FRINGE_COLORS))[..., None], brown, image).round().astype(np.uint8)
+
+
 def prepare(work, colors, item):
     """Writes the upscaler's input and returns its name, which depends on the content."""
     pixels, kind, context = item['pixels'], item['kind'], item['context']
@@ -112,10 +158,17 @@ def prepare(work, colors, item):
     else:
         image = np.ascontiguousarray(np.pad(colors[pixels][..., ::-1], ((PAD, PAD), (PAD, PAD), (0, 0)), 'edge'))
         if kind != 'room':
-            solid = np.pad(body(pixels) if kind == 'klaymen' else pixels > 0, PAD)
+            pixels = np.pad(pixels, PAD)
+            solid = body(pixels) if kind == 'klaymen' else pixels > 0
             if solid.any():
                 if kind == 'klaymen':
-                    image = clean_outline(image, np.pad(pixels, PAD))
+                    stem = find_stem(item['pixels'], colors)
+                    if stem is None:
+                        image = clean_outline(image, pixels, solid)
+                    else:  # Separately, so their colors don't mix where they meet
+                        stem = np.pad(stem, PAD)
+                        rest = clean_outline(image, pixels, solid & ~stem)
+                        image = np.where(stem[..., None], brown_stem(image, pixels, stem), rest)
                 image = fill_outside(image, solid)
     name = hashlib.md5(image.tobytes() + repr((image.shape, item['model'])).encode()).hexdigest()[:16]
     path = f'{work}/in/{name}.png'
