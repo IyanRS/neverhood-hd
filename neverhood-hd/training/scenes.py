@@ -99,6 +99,68 @@ def marks(n, r):
     return height
 
 
+def finger_dents(n, r):
+    """Clay which was pressed into place with the fingers: hollows which cut into each other, with sharp ridges between
+    them, and here and there thin folds. Returns the height, and how deep the folds are."""
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    size, main, stretch = r.uniform(22, 75), r.uniform(0, np.pi), r.uniform(1, 2.6)
+    bend = size * r.uniform(0.15, 0.5)
+    xx, yy = xx + noise(n, size * 0.9, r) * np.float32(bend), yy + noise(n, size * 0.9, r) * np.float32(bend)
+    xx, yy = xx + noise(n, size * 0.25, r) * np.float32(bend * 0.12), yy + noise(n, size * 0.25, r) * np.float32(bend * 0.12)
+    first, second = np.full((n, n), 1e6, np.float32), np.full((n, n), 1e6, np.float32)
+    step = np.zeros((n, n), np.float32)
+    for _ in range(min(160, int(1.3 * ((n + 2 * size) / size) ** 2 / stretch) + 3)):
+        x, y, angle = r.uniform(-size, n + size), r.uniform(-size, n + size), main + r.gauss(0, 0.45)
+        # Only where it can be the nearest one, this is slow
+        reach = size * 1.6 * stretch + 3 * bend
+        part = np.s_[max(0, int(y - reach)):max(0, int(y + reach)), max(0, int(x - reach)):max(0, int(x + reach))]
+        dx, dy, one, two = xx[part] - np.float32(x), yy[part] - np.float32(y), first[part], second[part]
+        u = (dx * np.float32(np.cos(angle)) + dy * np.float32(np.sin(angle))) * np.float32(1 / stretch)
+        v = dy * np.float32(np.cos(angle)) - dx * np.float32(np.sin(angle))
+        bowl = (u * u + v * v) * np.float32(r.uniform(0.7, 1.4) / size ** 2) + np.float32(r.uniform(0, 0.35))
+        nearest = bowl < one
+        second[part] = np.where(nearest, one, np.minimum(two, bowl))
+        step[part] = np.where(nearest, np.float32(r.uniform(-1, 1)) + np.float32(r.uniform(-1, 1) / size) * v, step[part])
+        first[part] = np.where(nearest, bowl, one)
+    first, second = np.minimum(first, 5), np.minimum(second, 6)
+    # Ridges and steps are only crisp in some places, elsewhere they are rubbed smooth
+    crisp = np.clip(noise(n, n / r.uniform(3, 7), r) * 1.2 + r.uniform(0, 1), 0, 1)
+    height = np.minimum(first, 1.2) * size * r.uniform(0.12, 0.4) + step * size * r.choice([0, 0.02, 0.05, 0.09])
+    height = height * (0.3 + 0.7 * np.clip(noise(n, n / 2, r) + 0.7, 0, 1))
+    height = height.astype(np.float32)
+    height = cv2.GaussianBlur(height, (0, 0), size * r.uniform(0.05, 0.12)) * (1 - crisp) + cv2.GaussianBlur(height, (0, 0), 0.8) * crisp
+    # The distance to the ridge in pixels
+    gap = (second - first).astype(np.float32)
+    slope = np.hypot(cv2.Sobel(gap, cv2.CV_32F, 1, 0), cv2.Sobel(gap, cv2.CV_32F, 0, 1)) / 8
+    line = np.exp(-(gap / np.maximum(slope, 0.004) / r.uniform(0.8, 1.8)) ** 2)
+    folds = line * np.clip(noise(n, size * 0.8, r) * 2 - r.uniform(0.8, 3), 0, 1) * crisp * r.uniform(0.5, 1)
+    folds = cv2.GaussianBlur(folds.astype(np.float32), (0, 0), 0.6)
+    return (height - folds * 2).astype(np.float32), folds
+
+
+def cylinder(n, r, yy, xx, joint=None):
+    """A flat cut roll of clay, like Klaymen's head. Like body_part, and also returns the height."""
+    x, y = joint or (r.uniform(0, n), r.uniform(0, n))
+    angle, b = r.uniform(0, 2 * np.pi), r.uniform(0.05, 0.17) * n
+    a, tilt = b * r.uniform(0.7, 2.6), r.choice([0, r.uniform(0.05, 0.5)])
+    u = (xx - x) * np.cos(angle) + (yy - y) * np.sin(angle)
+    v = -(xx - x) * np.sin(angle) + (yy - y) * np.cos(angle)
+    width = b * (1 + r.uniform(-0.15, 0.15) * np.clip(u / a, -1, 1))
+    across = np.clip(1 - (v / width) ** 2, 0, 1)
+    # The end is round when it's seen at an angle. Its edge is only a little worn.
+    end = a + b * tilt * np.sqrt(across)
+    worn = r.uniform(0.02, 0.18) * b
+    du, dv = np.maximum(u - end, -a - u) + worn, np.abs(v) - width + worn
+    distance = np.hypot(np.maximum(du, 0), np.maximum(dv, 0)) + np.minimum(np.maximum(du, dv), 0) - worn
+    height = np.sqrt(across) * b * r.uniform(0.5, 1)
+    if tilt:  # The cut faces the camera more or less
+        start = a - b * tilt * np.sqrt(across)
+        cut = np.clip((u - start) / 1.5, 0, 1)
+        height = height * (1 - cut) + ((start - u) * r.uniform(-0.2, 0.8) + b * 0.6) * cut
+    joint = tuple(float(np.clip(c, 0.15 * n, 0.85 * n)) for c in (x + a * np.cos(angle), y + a * np.sin(angle)))
+    return distance, min(a, b), joint, height
+
+
 def noise(n, scale, r):
     size = max(4, int(n / scale)) + 3
     values = np.random.RandomState(r.randint(0, 2 ** 31 - 1)).randn(size, size).astype(np.float32)
@@ -188,6 +250,10 @@ def render(maps, n, r, figure=False):
     height = height + surface(maps, n, r) * (r.choice([0, 0, r.uniform(0, 0.4)]) if plain else r.uniform(0.3, 2.2))
     if r.random() < (0.3 if plain else 0.6):
         height = height + marks(n, r)
+    folds = np.zeros((n, n), np.float32)
+    if r.random() < (0.1 if plain else 0.55):
+        dents, folds = finger_dents(n, r)
+        height = height * r.uniform(0, 0.6) + dents
     colors = np.ones((n, n, 3), np.float32) * clay()
     shadow = np.ones((n, n), np.float32)
     gx, gy = slopes(height)
@@ -200,7 +266,10 @@ def render(maps, n, r, figure=False):
 
     cover, joint = np.zeros((n, n), np.float32), (r.uniform(0.3, 0.7) * n, r.uniform(0.3, 0.7) * n)
     for _ in range(r.randint(3, 8) if figure else r.randint(0, 3) if plain else r.randint(1, 7)):
-        if figure:
+        rolled = None
+        if r.random() < (0.3 if figure else 0.12):
+            distance, size, joint, rolled = cylinder(n, r, yy, xx, joint if figure else None)
+        elif figure:
             distance, size, joint = body_part(n, r, yy, xx, joint)
         else:
             distance, size = shape(n, r, yy, xx)
@@ -209,6 +278,8 @@ def render(maps, n, r, figure=False):
         cover = np.maximum(cover, mask)
         radius = r.uniform(0.25, 1.0) * size
         rounded = np.sqrt(np.clip(1 - (1 - np.clip(-distance / radius, 0, 1)) ** 2, 0, 1)) * radius * r.uniform(0.5, 1.0)
+        if rolled is not None:
+            rounded = rolled
         # The first light throws a shadow
         length, direction = r.uniform(4, 40), lights[0][0]
         moved = cv2.warpAffine(mask, np.float32([[1, 0, -direction[0] * length], [0, 1, -direction[1] * length]]), (n, n))
@@ -218,6 +289,10 @@ def render(maps, n, r, figure=False):
         own = surface(maps, n, r) * r.uniform(0.15, 1.8) if r.random() < 0.7 else np.zeros((n, n), np.float32)
         if r.random() < 0.5:
             own = own + marks(n, r)
+        folds = folds * (1 - mask)
+        if r.random() < 0.15:
+            dents, deep = finger_dents(n, r)
+            own, folds = own * 0.5 + dents * 0.5, folds + deep * mask
         sx, sy = slopes(cv2.GaussianBlur(rounded.astype(np.float32), (0, 0), 1.0) + own)
         gx, gy = gx * (1 - mask) + sx * mask, gy * (1 - mask) + sy * mask
         height = height * (1 - mask) + (rounded * 0.3 + own) * mask
@@ -252,9 +327,25 @@ def render(maps, n, r, figure=False):
     light *= np.clip(1 + 0.35 * noise(n, n / 2, r) * r.random(), 0.25, 1.6)
     height = height.astype(np.float32)
     creases = np.clip(1 + (height - cv2.GaussianBlur(height, (0, 0), 6)) * 0.03, 0.8, 1.1)
+    creases = creases * (1 - r.uniform(0.3, 0.75) * folds)  # No light gets into the folds
     image = (colors * (light * creases)[..., None] * r.uniform(0.75, 1.15) + shine[..., None] * 200) / 255
     image = np.clip(275.4 * image / (1 + 0.15 * image), 0, 255).astype(np.uint8)
     return (image, cover) if figure else image
+
+
+def smudges(image, r):
+    """Paints a few soft spots on an RGB picture. Without them, the model turns every faint speck into a hard dent."""
+    n = image.shape[0]
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    image = image.astype(np.float32)
+    for _ in range(r.randint(2, 14)):
+        size, stretch, angle = 3 * 4 ** (r.random() ** 1.5), r.uniform(1, 2.5), r.uniform(0, np.pi)
+        y, x = yy - r.uniform(0, n), xx - r.uniform(0, n)
+        along, across = x * np.cos(angle) + y * np.sin(angle), y * np.cos(angle) - x * np.sin(angle)
+        spot = np.exp(-0.5 * ((along / stretch) ** 2 + across ** 2) / size ** 2)[..., None] * r.uniform(0.1, 0.6)
+        color = image * r.choice([0.2, 0.3, 0.5, 1.4]) if r.random() < 0.8 else np.array([r.uniform(20, 230) for _ in range(3)])
+        image = image * (1 - spot) + color * spot
+    return np.clip(image, 0, 255).astype(np.uint8)
 
 
 def camera_noise(small, values, r):
@@ -270,15 +361,21 @@ def camera_noise(small, values, r):
     return grain.astype(np.float32)
 
 
-def degrade(image, r):
-    """Reduces an RGB picture to a quarter of its size and a small palette with dithering, like the game's art."""
+def degrade(image, r, out_of_focus=0.0, seed=None):
+    """Reduces an RGB picture to a quarter of its size and a small palette with dithering, like the game's art.
+
+    Some rooms of the game are blurred, such as the first one. out_of_focus is how often to do that.
+    seed gives other noise and colors with the same r."""
     n = image.shape[0] // 4
     image = image.astype(np.float32)
-    if r.random() < 0.5:
+    if r.random() < out_of_focus:
+        image = cv2.GaussianBlur(image, (0, 0), r.uniform(1.6, 6.5))
+    elif r.random() < 0.5:
         image = cv2.GaussianBlur(image, (0, 0), r.uniform(0.3, 1.6))
     small = cv2.resize(image, (n, n), interpolation=r.choice([cv2.INTER_AREA, cv2.INTER_AREA, cv2.INTER_LINEAR, cv2.INTER_CUBIC]))
     small = np.ascontiguousarray(np.clip(small, 0, 255), np.float32)
-    values = np.random.RandomState(r.randint(0, 2 ** 31 - 1))
+    chosen = r.randint(0, 2 ** 31 - 1)
+    values = np.random.RandomState(chosen if seed is None else seed)
     if r.random() < 0.75:
         small = np.ascontiguousarray(np.clip(small + camera_noise(small, values, r), 0, 255), np.float32)
     # A picture has up to 256 colors, but only some of them are useful in this part of it

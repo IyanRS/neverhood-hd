@@ -19,7 +19,7 @@ from torch.utils.data import DataLoader, IterableDataset, get_worker_info
 from torchvision.models import VGG19_Weights, vgg19
 
 from network import Discriminator, load_compact
-from scenes import CLAY_COLORS, degrade, degrade_cutout
+from scenes import CLAY_COLORS, degrade, degrade_cutout, smudges
 
 SIZE = 256
 TEST_SCENES = 64
@@ -30,7 +30,7 @@ def to_tensor(image):
 
 
 def cut_figure(path, r):
-    """Returns a figure's reduced version, the full picture, and its mask."""
+    """Returns two reduced versions of a figure, the full picture, and its mask."""
     image = cv2.imread(path, cv2.IMREAD_UNCHANGED)
     for _ in range(20):  # Find a part where there's something to see
         y, x = r.randint(0, image.shape[0] - SIZE), r.randint(0, image.shape[1] - SIZE)
@@ -40,20 +40,26 @@ def cut_figure(path, r):
     if r.random() < 0.5:
         part = part[:, ::-1]
     full, mask = part[..., 2::-1].copy(), part[..., 3].astype(np.float32) / 255
-    return to_tensor(degrade_cutout(full, mask, r)), to_tensor(full), torch.from_numpy(mask.copy())[None]
+    small, again = (to_tensor(degrade_cutout(full, mask, r)) for _ in range(2))
+    return small, again, to_tensor(full), torch.from_numpy(mask.copy())[None]
 
 
 class Pairs(IterableDataset):
-    """Endless pairs of a picture and its reduced version, and a mask of what counts.
+    """Endless pictures with two reduced versions, which have other dots and noise, and a mask of what counts.
 
-    Mostly rendered scenes and figures, and film tiles if there are any, with some textures and photos."""
+    Mostly rendered scenes and figures, and film tiles if there are any, with some textures and photos.
+    With only_clay there are no films, which are a bit soft, and no photos of other things."""
 
-    def __init__(self, data):
+    def __init__(self, data, only_clay=False, out_of_focus=0.4, sculpted=0.0):
         self.scenes = sorted(glob.glob(f'{data}/scenes/*.png'))[TEST_SCENES:]
         self.figures = sorted(glob.glob(f'{data}/figures/*.png'))[TEST_SCENES:]
         self.textures = glob.glob(f'{data}/ph/*_diff.*') + glob.glob(f'{data}/acg/*_Color.jpg')
         self.photos = glob.glob(f'{data}/wm/*.jpg')
         self.films = glob.glob(f'{data}/films/*.png')  # Tiles from claymation films, see films.py
+        self.out_of_focus = out_of_focus
+        self.sculpted, self.share = sorted(glob.glob(f'{data}/sculpted/*.png'))[TEST_SCENES:], sculpted  # See sculpt.py
+        if only_clay:
+            self.textures, self.photos, self.films = glob.glob(f'{data}/acg/Clay*_Color.jpg'), [], []
 
     def load_photo(self, path):
         image = cv2.imread(path)
@@ -82,7 +88,8 @@ class Pairs(IterableDataset):
                     loaded = [i for i in loaded if i is not None]
                     continue
             else:
-                image = cv2.imread(r.choice(self.films if film else self.scenes))[..., ::-1]
+                sculpted = not film and self.sculpted and r.random() < self.share
+                image = cv2.imread(r.choice(self.films if film else self.sculpted if sculpted else self.scenes))[..., ::-1]
             y, x = r.randint(0, image.shape[0] - SIZE), r.randint(0, image.shape[1] - SIZE)
             image = image[y:y + SIZE, x:x + SIZE]
             if r.random() < 0.5:
@@ -100,7 +107,13 @@ class Pairs(IterableDataset):
             if film and r.random() < 0.5:  # Other light and colors
                 balance = np.array([r.uniform(0.8, 1.2) for _ in range(3)]) * r.uniform(0.7, 1.15)
                 image = np.clip(image * balance, 0, 255).astype(np.uint8)[..., r.sample(range(3), 3) if r.random() < 0.4 else [0, 1, 2]]
-            yield to_tensor(degrade(image, r)), to_tensor(image), torch.ones(1, SIZE, SIZE)
+            if not photo and not film and r.random() < 0.6:
+                image = smudges(image, r)
+            state = r.getstate()
+            small = degrade(image, r, self.out_of_focus)
+            r.setstate(state)  # The same blur and palette size, but other noise and colors
+            again = degrade(image, r, self.out_of_focus, np.random.randint(2 ** 31))
+            yield to_tensor(small), to_tensor(again), to_tensor(image), torch.ones(1, SIZE, SIZE)
 
 
 class Perceptual(torch.nn.Module):
@@ -138,6 +151,10 @@ def main():
     parser.add_argument('--minutes', type=float, default=20)
     parser.add_argument('--perceptual', type=float, default=0.3, help='higher is sharper, but invents more')
     parser.add_argument('--adversarial', type=float, default=0, help='0.1 adds texture, but may invent more and flicker')
+    parser.add_argument('--steady', type=float, default=0, help='1 makes the same clay look the same with other dots and noise')
+    parser.add_argument('--only-clay', action='store_true', help='without films and photos, for a judge which only knows clay')
+    parser.add_argument('--out-of-focus', type=float, default=0.4, help='how many pictures are blurred a lot')
+    parser.add_argument('--sculpted', type=float, default=0, help='how many of the scenes come from sculpt.py')
     parser.add_argument('--rate', type=float, default=2e-4, help='learning rate')
     parser.add_argument('--batch', type=int, default=16)
     parser.add_argument('--workers', type=int, default=9)
@@ -154,10 +171,11 @@ def main():
             judge.load_state_dict(torch.load(args.start + '.judge', weights_only=True))
         judge_optimizer = torch.optim.AdamW(judge.parameters(), 1e-4, betas=(0.9, 0.99))
 
-    r, tests = random.Random(1), {'scenes': [], 'cut-outs': []}
-    for path in sorted(glob.glob(f'{args.data}/scenes/*.png'))[:TEST_SCENES]:
+    r, tests = random.Random(1), {'scenes': [], 'sculpted': [], 'cut-outs': []}
+    paths = [(kind, path) for kind in ('scenes', 'sculpted') for path in sorted(glob.glob(f'{args.data}/{kind}/*.png'))[:TEST_SCENES]]
+    for kind, path in paths:
         image = cv2.imread(path)[:SIZE, :SIZE, ::-1].copy()
-        tests['scenes'].append((to_tensor(degrade(image, r)), to_tensor(image), torch.ones(1, SIZE, SIZE)))
+        tests[kind].append((*(to_tensor(degrade(image, r)) for _ in range(2)), to_tensor(image), torch.ones(1, SIZE, SIZE)))
     for path in sorted(glob.glob(f'{args.data}/figures/*.png'))[:TEST_SCENES]:
         tests['cut-outs'].append(cut_figure(path, r))
     tests = {name: [torch.stack(images) for images in zip(*test)] for name, test in tests.items() if test}
@@ -166,48 +184,56 @@ def main():
     def score():
         text = []
         for name, test in tests.items():
-            psnr, difference = [], []
-            for small, full, mask in zip(*(images.split(16) for images in test)):
+            psnr, difference, unsteady = [], [], []
+            for small, again, full, mask in zip(*(images.split(16) for images in test)):
                 full, mask = full.cuda(), mask.cuda()
                 with torch.amp.autocast('cuda'):
                     result = average(small.cuda()).float().clamp(0, 1) * mask + full * (1 - mask)
                     difference.append(perceptual(result, full).item())
+                    other = average(again.cuda()).float().clamp(0, 1) * mask + full * (1 - mask)
+                    unsteady.append((result - other).abs().mean().item() * 255)
                 error = ((result - full) ** 2).sum((1, 2, 3)) / 3 / mask.sum((1, 2, 3)).clamp(min=1)
                 psnr.append((-10 * torch.log10(error.clamp(min=1e-7))).mean().item())
-            text.append(f'{name}: PSNR {np.mean(psnr):.2f}, perceptual {np.mean(difference):.3f}')
+            text.append(f'{name}: PSNR {np.mean(psnr):.2f}, perceptual {np.mean(difference):.3f}, unsteady {np.mean(unsteady):.2f}')
         return ' | '.join(text)
 
     def save():
-        torch.save({'params': average.state_dict()}, args.out)
+        states = {args.out: {'params': average.state_dict()}}
         if args.adversarial:
-            torch.save(judge.state_dict(), args.out + '.judge')  # To continue training later
+            states[args.out + '.judge'] = judge.state_dict()  # To continue training later
+        for path, state in states.items():  # The old file stays whole if the computer stops in the middle of this
+            torch.save(state, path + '.new')
+            os.replace(path + '.new', path)
 
     print('Start:', score(), flush=True)
     start = last = None
-    loader = DataLoader(Pairs(args.data), args.batch, num_workers=args.workers, pin_memory=True, prefetch_factor=4)
-    for step, (small, full, mask) in enumerate(loader):
+    loader = DataLoader(Pairs(args.data, args.only_clay, args.out_of_focus, args.sculpted), args.batch,
+                        num_workers=args.workers, pin_memory=True, prefetch_factor=4)
+    for step, (small, again, full, mask) in enumerate(loader):
         if start is None:  # The workers need a while to start, don't count that
             start = last = time.time()
         progress = (time.time() - start) / 60 / args.minutes
         if progress >= 1:
             break
-        small, full, mask = (images.cuda(non_blocking=True) for images in (small, full, mask))
+        small, again, full, mask = (images.cuda(non_blocking=True) for images in (small, again, full, mask))
         for group in optimizer.param_groups:
             group['lr'] = args.rate * min(1, (step + 1) / 200) * (1 if progress < 0.6 else 0.5 if progress < 0.8 else 0.2)
         with torch.amp.autocast('cuda'):
             # What's outside of a cut-out doesn't matter
             result = model(small) * mask + full * (1 - mask)
             loss = F.l1_loss(result, full) + args.perceptual * perceptual(result, full)
+            if args.steady:
+                loss = loss + args.steady * F.l1_loss(result, model(again) * mask + full * (1 - mask))
             if args.adversarial:
                 judge.requires_grad_(False)
-                loss = loss + args.adversarial * F.softplus(-judge(result)).mean()
+                loss = loss + args.adversarial * F.softplus(-judge(result, small)).mean()
         optimizer.zero_grad(set_to_none=True)
         scaler.scale(loss).backward()
         scaler.step(optimizer)
         if args.adversarial:
             judge.requires_grad_(True)
             with torch.amp.autocast('cuda'):
-                judge_loss = F.softplus(-judge(full)).mean() + F.softplus(judge(result.detach())).mean()
+                judge_loss = F.softplus(-judge(full, small)).mean() + F.softplus(judge(result.detach(), small)).mean()
             judge_optimizer.zero_grad(set_to_none=True)
             scaler.scale(judge_loss).backward()
             scaler.step(judge_optimizer)

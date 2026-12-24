@@ -36,7 +36,7 @@ def load_compact(path):
 
 
 class Discriminator(nn.Module):
-    """A small U-Net which judges every pixel."""
+    """A small U-Net which judges every pixel. It sees the reduced picture too, so detail has to fit it."""
 
     def __init__(self, n=48):
         super().__init__()
@@ -44,12 +44,13 @@ class Discriminator(nn.Module):
         def conv(a, b, size, stride):
             return spectral_norm(nn.Conv2d(a, b, size, stride, 1, bias=False))
 
-        self.first = nn.Conv2d(3, n, 3, 1, 1)
+        self.first = nn.Conv2d(6, n, 3, 1, 1)
         self.down = nn.ModuleList([conv(n, 2 * n, 4, 2), conv(2 * n, 4 * n, 4, 2), conv(4 * n, 8 * n, 4, 2)])
         self.up = nn.ModuleList([conv(8 * n, 4 * n, 3, 1), conv(4 * n, 2 * n, 3, 1), conv(2 * n, n, 3, 1)])
         self.last = nn.Sequential(conv(n, n, 3, 1), nn.LeakyReLU(0.2), nn.Conv2d(n, 1, 3, 1, 1))
 
-    def forward(self, x):
+    def forward(self, x, small):
+        x = torch.cat([x, F.interpolate(small, scale_factor=4, mode='bilinear', align_corners=False)], 1)
         x = F.leaky_relu(self.first(x), 0.2)
         skipped = []
         for layer in self.down:
