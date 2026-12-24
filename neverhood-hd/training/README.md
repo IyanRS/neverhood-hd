@@ -31,6 +31,8 @@ game, it notices that the model changed. To continue from the new model later, o
 
 - `scenes.py` decides what the model learns. `python scenes.py --data data --preview preview.png` shows some pairs. The
   first attempt had rough clay, and the model turned the dots of the dithering into roughness.
+- `camera_noise` in `scenes.py` adds fine noise before the dithering. The game's art seems to have some too, most of all
+  the blue window frame in the first room. Without it, the model turned that noise into grain.
 - Delete `data/scenes` and `data/figures` after changing them, existing ones are kept.
 - Sprites such as Klaymen are cut out with stepped edges, and their surroundings are filled in before upscaling. The
   figures are prepared in exactly the same way. Without them, the model turned the steps into bumps along his head, and
@@ -39,8 +41,15 @@ game, it notices that the model changed. To continue from the new model later, o
 
 ## How the current model was made
 
-Starting from Real-ESRGAN's `realesr-general-x4v3.pth`: 20 minutes with scenes, textures and photos, then 30 minutes with
-the figures and films too. An RTX 3060 Ti was used. Training for 105 minutes more without the figures, 60 of them with
-`--adversarial 0.1`, didn't look better, so that isn't part of it.
+Starting from Real-ESRGAN's `realesr-general-x4v3.pth`, on an RTX 3060 Ti:
+
+1. 20 minutes with scenes, textures and photos.
+2. 30 minutes with the figures and films too.
+3. 30 minutes with new scenes, figures and film tiles: crisp marks in the clay next to really smooth clay, and sharper
+   textures. This alone didn't make the game look sharper.
+4. 30 minutes with noise added before the dithering, which removed the grain.
+
+These didn't look better, so they aren't part of it: 105 minutes more without the figures, 60 of them with
+`--adversarial 0.1`, and a model with 96 instead of 64 channels.
 
 `CREDITS.txt` lists the films, textures and photos the current model was trained with.

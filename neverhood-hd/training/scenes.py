@@ -56,13 +56,47 @@ def height_maps(data):
 
 
 def surface(maps, n, r):
-    """A smoothed piece of a height map. Rough clay would teach the model to turn dithering into roughness."""
+    """A piece of a height map. Coarse pieces are large lumps, fine ones give the clay a crisp texture."""
     image = r.choice(maps)
-    size = min(1024, int(n * r.uniform(0.16, 0.75)))
+    fine = r.random() < 0.5
+    size = min(1024, int(n * (r.uniform(0.75, 2) if fine else r.uniform(0.16, 0.75))))
     y, x = r.randint(0, 1024 - size), r.randint(0, 1024 - size)
     image = np.rot90(image[y:y + size, x:x + size].astype(np.float32), r.randint(0, 3)).copy()
     image = cv2.resize(image, (n, n), interpolation=cv2.INTER_AREA if size > n else cv2.INTER_CUBIC)
-    return cv2.GaussianBlur(image, (0, 0), r.choice([1.0, 1.5, 2.5, 4.0])) * r.choice([0.25, 0.5, 0.5, 1.0, 1.0, 1.6])
+    blur = r.choice([0, 0.6, 1.0] if fine else [1.0, 1.5, 2.5, 4.0])
+    if blur:
+        image = cv2.GaussianBlur(image, (0, 0), blur)
+    return image * r.choice([0.15, 0.3, 0.5, 0.8] if fine else [0.25, 0.5, 0.5, 1.0, 1.0, 1.6])
+
+
+def marks(n, r):
+    """What hands and tools leave behind in the clay: fingerprints, scratches and dents with crisp edges."""
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    height = np.zeros((n, n), np.float32)
+    for _ in range(r.choice([0, 0, 1, 2])):
+        # Finer ridges than this can't be seen in the small picture, the model would have to make them up
+        x, y, radius, period = r.uniform(0, n), r.uniform(0, n), r.uniform(20, 55), r.uniform(9, 15)
+        angle, stretch = r.uniform(0, np.pi), r.uniform(1.2, 2.2)
+        u = (xx - x) * np.cos(angle) + (yy - y) * np.sin(angle)
+        v = (-(xx - x) * np.sin(angle) + (yy - y) * np.cos(angle)) * stretch
+        rings = np.hypot(u + r.uniform(-1, 1) * radius, v + r.uniform(-1, 1) * radius) + noise(n, n / 12, r) * 1.5
+        height += np.sin(rings * 2 * np.pi / period) * np.exp(-((u ** 2 + v ** 2) / radius ** 2) ** 2) * r.uniform(0.3, 1.1)
+    scratches = np.zeros((n, n), np.uint8)
+    for _ in range(r.choice([0, 2, 5, 12])):
+        x, y, angle, points, bend = r.uniform(0, n), r.uniform(0, n), r.uniform(0, 2 * np.pi), [], r.uniform(-0.04, 0.04)
+        for _ in range(r.randint(3, 22)):
+            points.append((x, y))
+            angle += bend + r.gauss(0, 0.05)
+            x, y = x + 5 * np.cos(angle), y + 5 * np.sin(angle)
+        cv2.polylines(scratches, [np.int32(points)], False, 255, r.choice([1, 2, 2, 3]), cv2.LINE_AA)
+    height -= cv2.GaussianBlur(scratches.astype(np.float32) / 255, (0, 0), r.uniform(0.4, 0.9)) * r.uniform(0.8, 3)
+    for _ in range(r.choice([0, 0, 2, 4])):  # Pressed hollows: steep on one side, flat on the other
+        x, y, a, b, angle = r.uniform(0, n), r.uniform(0, n), r.uniform(8, 40), r.uniform(5, 18), r.uniform(0, 2 * np.pi)
+        u = ((xx - x) * np.cos(angle) + (yy - y) * np.sin(angle)) / a + noise(n, n / 10, r) * 0.08
+        v = (-(xx - x) * np.sin(angle) + (yy - y) * np.cos(angle)) / b + noise(n, n / 10, r) * 0.08
+        inside = np.clip(1 - u ** 2 - v ** 2, 0, 1)
+        height -= np.sqrt(inside) * (0.55 + 0.45 * u) * b * r.uniform(0.2, 0.7)
+    return height
 
 
 def noise(n, scale, r):
@@ -151,7 +185,9 @@ def render(maps, n, r, figure=False):
     height = noise(n, n / 3, r) * r.uniform(0, 18) + noise(n, n / 9, r) * r.uniform(0, 6) + noise(n, n / 22, r) * r.uniform(0, 2)
     # Some walls are large and almost smooth
     plain = r.random() < 0.3
-    height = height + surface(maps, n, r) * (r.uniform(0, 0.4) if plain else r.uniform(0.3, 2.2))
+    height = height + surface(maps, n, r) * (r.choice([0, 0, r.uniform(0, 0.4)]) if plain else r.uniform(0.3, 2.2))
+    if r.random() < (0.3 if plain else 0.6):
+        height = height + marks(n, r)
     colors = np.ones((n, n, 3), np.float32) * clay()
     shadow = np.ones((n, n), np.float32)
     gx, gy = slopes(height)
@@ -178,7 +214,10 @@ def render(maps, n, r, figure=False):
         moved = cv2.warpAffine(mask, np.float32([[1, 0, -direction[0] * length], [0, 1, -direction[1] * length]]), (n, n))
         cast = 1 - r.uniform(0.3, 0.75) * cv2.GaussianBlur(moved, (0, 0), r.uniform(1.5, 12))
         shadow = np.minimum(shadow, cast) * (1 - mask) + mask
-        own = surface(maps, n, r) * r.uniform(0.15, 1.8)
+        # Really smooth clay is just as important, there the dots must disappear completely
+        own = surface(maps, n, r) * r.uniform(0.15, 1.8) if r.random() < 0.7 else np.zeros((n, n), np.float32)
+        if r.random() < 0.5:
+            own = own + marks(n, r)
         sx, sy = slopes(cv2.GaussianBlur(rounded.astype(np.float32), (0, 0), 1.0) + own)
         gx, gy = gx * (1 - mask) + sx * mask, gy * (1 - mask) + sy * mask
         height = height * (1 - mask) + (rounded * 0.3 + own) * mask
@@ -218,6 +257,19 @@ def render(maps, n, r, figure=False):
     return (image, cover) if figure else image
 
 
+def camera_noise(small, values, r):
+    """Fine noise from before the dithering, probably of the camera. Without this the model takes it for texture of the clay."""
+    n = small.shape[0]
+    grain = values.randn(n, n, 1) * r.uniform(0, 1) + values.randn(n, n, 3) * r.uniform(0, 1)
+    if r.random() < 0.4:
+        grain = cv2.GaussianBlur(grain, (0, 0), r.uniform(0.3, 0.6))
+    grain *= r.uniform(0, 1) ** 1.3 * 7 / max(grain.std(), 0.01)
+    if r.random() < 0.5:  # Often stronger in one kind of light
+        light = small.mean(2, keepdims=True) / 255
+        grain *= 0.5 + (light if r.random() < 0.5 else 1 - light)
+    return grain.astype(np.float32)
+
+
 def degrade(image, r):
     """Reduces an RGB picture to a quarter of its size and a small palette with dithering, like the game's art."""
     n = image.shape[0] // 4
@@ -226,9 +278,11 @@ def degrade(image, r):
         image = cv2.GaussianBlur(image, (0, 0), r.uniform(0.3, 1.6))
     small = cv2.resize(image, (n, n), interpolation=r.choice([cv2.INTER_AREA, cv2.INTER_AREA, cv2.INTER_LINEAR, cv2.INTER_CUBIC]))
     small = np.ascontiguousarray(np.clip(small, 0, 255), np.float32)
-    # A picture has up to 256 colors, but only some of them are useful in this part of it
-    count = r.choice([24, 40, 64, 96, 140, 180])
     values = np.random.RandomState(r.randint(0, 2 ** 31 - 1))
+    if r.random() < 0.75:
+        small = np.ascontiguousarray(np.clip(small + camera_noise(small, values, r), 0, 255), np.float32)
+    # A picture has up to 256 colors, but only some of them are useful in this part of it
+    count = r.choice([12, 24, 40, 64, 96, 140, 180])
     pixels = small.reshape(-1, 3)
     pixels = pixels[values.choice(len(pixels), min(len(pixels), 1500), replace=False)]
     pixels = (pixels + values.randn(*pixels.shape) * r.uniform(0, 5)).astype(np.float32)
@@ -286,6 +340,7 @@ def main():
     parser.add_argument('--data', required=True, help='folder which download.py filled')
     parser.add_argument('--count', type=int, default=5000)
     parser.add_argument('--figures', type=int, default=3000, help='number of figures, for cut-out sprites')
+    parser.add_argument('--workers', type=int, default=8)
     parser.add_argument('--preview', help='only write a few pairs to this picture')
     args = parser.parse_args()
     if args.preview:
@@ -305,7 +360,7 @@ def main():
     for folder in ('scenes', 'figures'):
         os.makedirs(f'{args.data}/{folder}', exist_ok=True)
     start = time.time()
-    with ProcessPoolExecutor(8) as pool:
+    with ProcessPoolExecutor(args.workers) as pool:
         list(pool.map(functools.partial(save_scene, args.data), range(args.count), chunksize=16))
         list(pool.map(functools.partial(save_figure, args.data), range(args.figures), chunksize=16))
     print(f'{args.count} scenes and {args.figures} figures in {time.time() - start:.0f} s')

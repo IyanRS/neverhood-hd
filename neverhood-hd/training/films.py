@@ -44,7 +44,7 @@ def download(film, path):
 
 def read_frames(path, film):
     """Reads some frames, reduced in size. That hides the video compression, the tiles must be sharp."""
-    scale = 0.4 if film['height'] >= 2000 else 0.6
+    scale = 0.25 if film['height'] >= 2000 else 0.45
     width, height = (int(film[side] * scale) // 2 * 2 for side in ('width', 'height'))
     probe = ['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path]
     duration = float(subprocess.run(probe, capture_output=True, text=True, check=True).stdout)
@@ -80,7 +80,7 @@ def cut_tiles(data, film):
                     continue
                 seen.append(small)
                 score = np.percentile(sharp, 90)
-                if 1.3 < score < 13:
+                if 1.3 < score < 16:
                     found.append((score, frame[area].copy()))
     found.sort(key=lambda tile: -tile[0])
     for i, (_, tile) in enumerate(found[:MOST_TILES]):
@@ -90,6 +90,7 @@ def cut_tiles(data, film):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--data', required=True)
+    parser.add_argument('--workers', type=int, default=5)
     args = parser.parse_args()
     with open(os.path.join(HERE, 'films.json'), encoding='utf-8') as f:
         films = json.load(f)
@@ -98,7 +99,7 @@ def main():
     for i, film in enumerate(films):
         print(f"{i + 1} of {len(films)}: {film['title']}", flush=True)
         download(film, f"{args.data}/videos/{film['name']}.webm")
-    with ProcessPoolExecutor(5) as pool:
+    with ProcessPoolExecutor(args.workers) as pool:
         list(pool.map(functools.partial(cut_tiles, args.data), films))
     print(len(glob.glob(f'{args.data}/films/*.png')), 'tiles')
 

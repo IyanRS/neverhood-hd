@@ -59,7 +59,7 @@ class Pairs(IterableDataset):
         image = cv2.imread(path)
         if image is None:
             return None
-        scale = max(0.55, SIZE * 1.3 / min(image.shape[:2]))
+        scale = max(random.choice([0.4, 0.55, 0.75]), SIZE * 1.3 / min(image.shape[:2]))
         return cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)[..., ::-1].copy()
 
     def __iter__(self):
@@ -95,8 +95,8 @@ class Pairs(IterableDataset):
                     gray = image.astype(np.float32).mean(2, keepdims=True)
                     color = np.array(r.choice(CLAY_COLORS), np.float32) * r.uniform(0.7, 1.2)
                     image = np.clip(gray / max(gray.mean(), 20) * color, 0, 255).astype(np.uint8)
-                # Keep the shapes, but not the grit
-                image = cv2.GaussianBlur(cv2.bilateralFilter(image, 7, 28, 3), (0, 0), 0.6)
+                if r.random() < 0.4:  # Keep the shapes, but not the grit
+                    image = cv2.bilateralFilter(image, 7, 28, 3)
             if film and r.random() < 0.5:  # Other light and colors
                 balance = np.array([r.uniform(0.8, 1.2) for _ in range(3)]) * r.uniform(0.7, 1.15)
                 image = np.clip(image * balance, 0, 255).astype(np.uint8)[..., r.sample(range(3), 3) if r.random() < 0.4 else [0, 1, 2]]
