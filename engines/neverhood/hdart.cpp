@@ -137,6 +137,28 @@ void HdArt::setPalette(const byte *palette) {
 	}
 }
 
+static const int kShadowColor = 64; // Klaymen's shadow, every room has its own
+
+byte HdArt::findNearestIndex(const Graphics::Surface &surface, int x, int y) const {
+	// Smoothed edges and soft shadows reach a few pixels into the transparent area
+	const int kMaxDistance = 6;
+	byte nearest = 0;
+	int nearestDistance = kMaxDistance * kMaxDistance + 1;
+	for (int dy = -kMaxDistance; dy <= kMaxDistance; dy++) {
+		if (y + dy < 0 || y + dy >= surface.h)
+			continue;
+		const byte *row = (const byte *)surface.getBasePtr(0, y + dy);
+		for (int dx = -kMaxDistance; dx <= kMaxDistance; dx++) {
+			const int distance = dx * dx + dy * dy;
+			if (distance < nearestDistance && x + dx >= 0 && x + dx < surface.w && row[x + dx] != 0) {
+				nearest = row[x + dx];
+				nearestDistance = distance;
+			}
+		}
+	}
+	return nearest;
+}
+
 void HdArt::blit(const RenderItem &item, const Common::Rect &clipRect) {
 	const int x0 = MAX<int>(clipRect.left, item._destX);
 	const int y0 = MAX<int>(clipRect.top, item._destY);
@@ -178,7 +200,8 @@ void HdArt::blit(const RenderItem &item, const Common::Rect &clipRect) {
 			memcpy(dest, source + surfaceX, (surfaceEndX - surfaceX) * 4);
 			continue;
 		}
-		int lastIndex = 0;
+		int lastX = -1;
+		byte index = 0;
 		for (; surfaceX < surfaceEndX; surfaceX++, dest++) {
 			const uint32 color = source[item._hd._flipX ? hdWidth - 1 - surfaceX : surfaceX];
 			const uint32 alpha = color >> 24;
@@ -186,13 +209,22 @@ void HdArt::blit(const RenderItem &item, const Common::Rect &clipRect) {
 				continue;
 			int r = (color >> 16) & 0xFF, g = (color >> 8) & 0xFF, b = color & 0xFF;
 			if (_hasDelta) {
-				// Smoothed edges reach into transparent pixels, use the neighbor's color there
-				const int index = indices[surfaceX / kHdScale];
-				if (index != 0 || !item._transparent)
-					lastIndex = index;
-				r = CLIP<int>(r + _delta[lastIndex][0], 0, 255);
-				g = CLIP<int>(g + _delta[lastIndex][1], 0, 255);
-				b = CLIP<int>(b + _delta[lastIndex][2], 0, 255);
+				if (surfaceX / kHdScale != lastX) {
+					lastX = surfaceX / kHdScale;
+					index = indices[lastX];
+					if (index == 0 && item._transparent)
+						index = findNearestIndex(*item._surface, lastX, surfaceY / kHdScale);
+				}
+				// The transparent color is different in every room and never visible
+				if (index != 0 || !item._transparent) {
+					const byte *shadow = _refPalette + kShadowColor * 3;
+					const bool isShadow = item._transparent && indices[lastX] == 0 &&
+						ABS(r - shadow[0]) + ABS(g - shadow[1]) + ABS(b - shadow[2]) < 12;
+					const int16 *delta = _delta[isShadow ? kShadowColor : index];
+					r = CLIP<int>(r + delta[0], 0, 255);
+					g = CLIP<int>(g + delta[1], 0, 255);
+					b = CLIP<int>(b + delta[2], 0, 255);
+				}
 			}
 			if (alpha != 255) {
 				const uint32 under = *dest;

@@ -81,6 +81,7 @@ protected:
 	int16 _delta[256][3];
 	bool _hasDelta;
 	void trimCache();
+	byte findNearestIndex(const Graphics::Surface &surface, int x, int y) const;
 };
 
 } // End of namespace Neverhood
