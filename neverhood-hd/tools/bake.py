@@ -66,11 +66,16 @@ def fill_outside(image, solid):
     return np.where(solid[..., None], image, smooth).round().astype(np.uint8)
 
 
-def body(pixels):
+def body(pixels, keep_corners=False):
     """Returns Klaymen's mask without his shadow and without fringe pixels which stick out of his outline."""
     solid = np.pad((pixels > 0) & (pixels != SHADOW), 1)
     neighbors = cv2.filter2D(solid.astype(np.uint8), -1, np.ones((3, 3), np.uint8), borderType=cv2.BORDER_CONSTANT) - solid
-    return (solid & ~(np.pad(np.isin(pixels, FRINGE_COLORS), 1) & (neighbors <= 4)))[1:-1, 1:-1]
+    loose = np.pad(np.isin(pixels, FRINGE_COLORS), 1) & (neighbors <= 4)
+    if keep_corners:  # A corner of something solid isn't loose, such as at the flat top of his head
+        for y, x in ((0, 0), (0, 2), (2, 0), (2, 2)):
+            block = cv2.erode(solid.astype(np.uint8), np.ones((3, 3), np.uint8), anchor=(x, y), borderValue=0)
+            loose &= block == 0
+    return (solid & ~loose)[1:-1, 1:-1]
 
 
 def clean_outline(image, pixels):
@@ -119,11 +124,42 @@ def prepare(work, colors, item):
     return name
 
 
-def enlarge_mask(mask, blur, mode='constant'):
+def enlarge_mask(mask, blur, mode='constant', corners=0.0):
     mask = cv2.GaussianBlur(np.pad(mask, PAD, mode).astype(np.float32), (0, 0), blur)
+    if corners:  # The blur rounds off corners, this brings back a part of them
+        mask += corners * (mask - cv2.GaussianBlur(mask, (0, 0), blur))
     mask = cv2.resize(mask, None, fx=SCALE, fy=SCALE, interpolation=cv2.INTER_CUBIC)
     border = SCALE * PAD
     return np.clip((mask - 0.5) * 3.5 + 0.5, 0, 1)[border:-border, border:-border]
+
+
+def small_parts(mask):
+    """Finds parts, and gaps, which are less than about 11 pixels wide. Returns them enlarged, with soft edges."""
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
+    small = np.zeros(mask.shape, np.float32)
+    for part in (mask, ~mask):
+        solid = np.pad(part, 2 * PAD, 'edge').astype(np.uint8)
+        found = solid & ~cv2.dilate(cv2.morphologyEx(solid, cv2.MORPH_OPEN, kernel), np.ones((5, 5), np.uint8))
+        found = cv2.dilate(found, np.ones((3, 3), np.uint8))[2 * PAD:-2 * PAD, 2 * PAD:-2 * PAD]
+        small = np.maximum(small, found.astype(np.float32))
+    return np.clip(enlarge(small, 1.0) * 2, 0, 1)
+
+
+def straighten_outline(mask, small):
+    """Turns the pixel steps of a piece into a smooth line. Almost upright edges have long steps, a blur can't hide them.
+
+    The outline is pulled tight like a string, but it can't move further than about a pixel from where it was."""
+    solid = np.pad(mask, PAD, 'edge').repeat(SCALE, 0).repeat(SCALE, 1)
+    depth = np.maximum(distance_transform_edt(solid), distance_transform_edt(~solid))
+    steps = solid.astype(np.float32)
+    fixed, line = depth > 0.75 * SCALE, steps.copy()
+    for _ in range(20):
+        line = np.clip((cv2.GaussianBlur(line, (0, 0), SCALE) - 0.5) * 3 + 0.5, 0, 1)
+        line[fixed] = steps[fixed]
+    border = SCALE * PAD
+    line = np.clip((cv2.GaussianBlur(line, (0, 0), 3) - 0.5) * 5 + 0.5, 0, 1)[border:-border, border:-border]
+    # Small parts would become angular or too thin, those keep their shape
+    return line * (1 - small) + enlarge_mask(mask, 0.7, 'edge') * small
 
 
 def smooth_outline(mask):
@@ -132,7 +168,7 @@ def smooth_outline(mask):
     solid = np.pad(mask, PAD).astype(np.uint8)
     thin = solid & ~cv2.dilate(cv2.morphologyEx(solid, cv2.MORPH_OPEN, kernel), np.ones((3, 3), np.uint8))
     thin = cv2.dilate(thin, np.ones((3, 3), np.uint8))[PAD:-PAD, PAD:-PAD] & mask
-    smooth = np.maximum(enlarge_mask(mask, 1.25), enlarge_mask(mask, 0.7) * enlarge_mask(thin, 1.0))
+    smooth = np.maximum(enlarge_mask(mask, 1.25, corners=1.5), enlarge_mask(mask, 0.7) * enlarge_mask(thin, 1.0))
     # Don't fill notches, such as between the stem and his head
     return np.minimum(smooth, np.clip(enlarge(mask.astype(np.float32), 0.6, 'constant') * 3.5 - 0.95, 0, 1))
 
@@ -144,6 +180,19 @@ def enlarge(image, blur=0.0, mode='edge'):
     image = cv2.resize(image, None, fx=SCALE, fy=SCALE, interpolation=cv2.INTER_CUBIC)
     border = SCALE * PAD
     return image[border:-border, border:-border]
+
+
+def restore_light(image, original, solid):
+    """The model shades him like a round lump, too dark along the outline. That made the flat top of his head a dome.
+
+    Compares the light with the original's, at a scale where the dots of the dithering don't matter."""
+    small = cv2.resize(image, None, fx=1 / SCALE, fy=1 / SCALE, interpolation=cv2.INTER_AREA)
+    weight = np.pad(solid, PAD).astype(np.float32)
+    error = np.pad(original - small, ((PAD, PAD), (PAD, PAD), (0, 0))) * weight[..., None]
+    error = cv2.GaussianBlur(error, (0, 0), 1) / np.maximum(cv2.GaussianBlur(weight, (0, 0), 1), 0.02)[..., None]
+    border = SCALE * PAD
+    error = cv2.resize(error, None, fx=SCALE, fy=SCALE, interpolation=cv2.INTER_CUBIC)[border:-border, border:-border]
+    return np.clip(image + error, 0, 255)
 
 
 def soft_shadow(pixels):
@@ -180,11 +229,21 @@ def pack(work, out, colors, item):
         alpha = np.ones(image.shape[:2], np.float32)
     elif kind == 'piece':
         # Pieces may be cut off by their bounding box, don't fade them out there
-        alpha = enlarge_mask(pixels > 0, 0.7, 'edge')
+        small = small_parts(pixels > 0)
+        alpha = straighten_outline(pixels > 0, small)
+        # Next to the outline the colors are mixed with what's behind the piece, continue the ones from further inside
+        solid = np.pad((pixels > 0).repeat(SCALE, 0).repeat(SCALE, 1) & (alpha > 0.5), 1, 'edge')
+        inside = distance_transform_edt(solid)[1:-1, 1:-1] > SCALE * 0.75
+        if inside.any():
+            nearest = distance_transform_edt(~inside, return_indices=True)[1]
+            smooth = cv2.GaussianBlur(image[nearest[0], nearest[1]], (0, 0), 2)
+            image = np.where(inside[..., None], image, smooth * (1 - small[..., None]) + image * small[..., None])
     elif kind == 'cursor':
         alpha = enlarge_mask(pixels > 0, 0.7)
     else:
-        a = smooth_outline(body(pixels))
+        original = cv2.imread(f"{work}/in/{item['input']}.png")[PAD:-PAD, PAD:-PAD].astype(np.float32)
+        image = restore_light(image, original, body(pixels))
+        a = smooth_outline(body(pixels, keep_corners=True))
         s = soft_shadow(pixels) * (1 - a)
         alpha = a + s
         shadow_color = colors[SHADOW][::-1].astype(np.float32)
