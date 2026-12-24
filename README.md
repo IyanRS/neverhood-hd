@@ -70,7 +70,7 @@ neverhood-hd\play.cmd "D:\Neverhood"
 
 ## Known problems
 
-- Some surfaces, such as the floor, are a little soft, and there are faint blotches on the blue window frame
+- Some surfaces are still a little soft, and there's a fine dotted grain on the first room's blue window frame
 - Stationary parts of Klaymen can shimmer slightly while he moves
 - Only the first room has been tested
 

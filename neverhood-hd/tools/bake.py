@@ -58,23 +58,6 @@ def klaymen_animations():
     return sorted({int(h, 16) for h in re.findall(r'(?:startAnimation(?:ByHash)?\(|_nextAnimFileHash = )(0x[0-9A-Fa-f]+)', source)})
 
 
-def dedither(image, radius=1, spatial=0.9, tolerance=7.0, guide_blur=0.9):
-    """Joint bilateral filter. The weights come from a blurred guide, so dot patterns average out but edges stay."""
-    lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB).astype(np.float32)
-    guide = cv2.GaussianBlur(lab, (0, 0), guide_blur)
-    p, g = (cv2.copyMakeBorder(a, *[radius] * 4, cv2.BORDER_REFLECT) for a in (lab, guide))
-    height, width = lab.shape[:2]
-    total, weights = np.zeros_like(lab), np.zeros((height, width, 1), np.float32)
-    for dy in range(-radius, radius + 1):
-        for dx in range(-radius, radius + 1):
-            area = np.s_[radius + dy:radius + dy + height, radius + dx:radius + dx + width]
-            w = np.exp(-(dx * dx + dy * dy) / (2 * spatial ** 2)
-                       - ((g[area] - guide) ** 2).sum(2, keepdims=True) / (2 * tolerance ** 2))
-            total += w * p[area]
-            weights += w
-    return cv2.cvtColor(np.clip(total / weights, 0, 255).round().astype(np.uint8), cv2.COLOR_LAB2BGR)
-
-
 def fill_outside(image, solid):
     """Continues the colors smoothly outside of the mask, so the upscaler sees neither a halo nor streaks."""
     nearest = distance_transform_edt(~solid, return_indices=True)[1]
@@ -120,7 +103,7 @@ def prepare(work, colors, item):
     """Writes the upscaler's input and returns its name, which depends on the content."""
     pixels, kind, context = item['pixels'], item['kind'], item['context']
     if kind == 'piece':
-        image = dedither(context)
+        image = context
     else:
         image = np.ascontiguousarray(np.pad(colors[pixels][..., ::-1], ((PAD, PAD), (PAD, PAD), (0, 0)), 'edge'))
         if kind != 'room':
@@ -129,8 +112,6 @@ def prepare(work, colors, item):
                 if kind == 'klaymen':
                     image = clean_outline(image, np.pad(pixels, PAD))
                 image = fill_outside(image, solid)
-        else:
-            image = dedither(image)
     name = hashlib.md5(image.tobytes() + repr((image.shape, item['model'])).encode()).hexdigest()[:16]
     path = f'{work}/in/{name}.png'
     if not os.path.exists(path):
