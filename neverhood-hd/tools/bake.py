@@ -238,14 +238,16 @@ def enlarge(image, blur=0.0, mode='edge'):
 def restore_light(image, original, solid):
     """The model shades him like a round lump, too dark along the outline. That made the flat top of his head a dome.
 
-    Compares the light with the original's, at a scale where the dots of the dithering don't matter."""
+    Compares the light with the original's, at a scale where the dots of the dithering don't matter. Only the brightness:
+    his palette has few dark colors, so his skin turns green in the shadow, and the model repairs that."""
     small = cv2.resize(image, None, fx=1 / SCALE, fy=1 / SCALE, interpolation=cv2.INTER_AREA)
     weight = np.pad(solid, PAD).astype(np.float32)
-    error = np.pad(original - small, ((PAD, PAD), (PAD, PAD), (0, 0))) * weight[..., None]
-    error = cv2.GaussianBlur(error, (0, 0), 1) / np.maximum(cv2.GaussianBlur(weight, (0, 0), 1), 0.02)[..., None]
+    error = (original - small).mean(axis=2, keepdims=True)
+    error = np.pad(error, ((PAD, PAD), (PAD, PAD), (0, 0))) * weight[..., None]
+    error = cv2.GaussianBlur(error, (0, 0), 1)[..., None] / np.maximum(cv2.GaussianBlur(weight, (0, 0), 1), 0.02)[..., None]
     border = SCALE * PAD
     error = cv2.resize(error, None, fx=SCALE, fy=SCALE, interpolation=cv2.INTER_CUBIC)[border:-border, border:-border]
-    return np.clip(image + error, 0, 255)
+    return np.clip(image + error[..., None], 0, 255)
 
 
 def soft_shadow(pixels):
@@ -336,7 +338,7 @@ def room_pieces(game, colors):
             behind = first
 
 
-def upscale(work, args, keys):
+def upscale(work, args, model, keys):
     todo = [k for k in keys if not os.path.exists(f'{work}/up/{k}.png')]
     batch, result = f'{work}/batch', f'{work}/batch-out'
     # In batches, the upscaler slows down badly when it runs out of video memory
@@ -346,7 +348,7 @@ def upscale(work, args, keys):
             os.makedirs(folder)
         for k in todo[i:i + 400]:
             shutil.copy(f'{work}/in/{k}.png', batch)
-        subprocess.run([args.upscaler, '-i', batch, '-o', result, '-n', args.model, '-m', args.models,
+        subprocess.run([args.upscaler, '-i', batch, '-o', result, '-n', model, '-m', args.models,
                         '-s', str(SCALE), '-t', '1024', '-j', '1:1:4'], check=True, stderr=subprocess.DEVNULL)
         if len(os.listdir(result)) < len(todo[i:i + 400]):
             sys.exit('The upscaler failed, does this computer have a graphics card with Vulkan?')
@@ -372,8 +374,14 @@ def main():
 
     game = blb.Game(args.game)
     colors = blb.bitmap(game.load(ROOM)[1])[1].copy()
-    with open(os.path.join(args.models, args.model + '.bin'), 'rb') as f:
-        model = hashlib.md5(f.read()).hexdigest()  # Part of the cache key, a retrained model may have the same name
+    # Characters have no dithering, so they can have their own model
+    characters = args.model + '-characters'
+    if not os.path.exists(os.path.join(args.models, characters + '.bin')):
+        characters = args.model
+    contents = {}
+    for model in {args.model, characters}:
+        with open(os.path.join(args.models, model + '.bin'), 'rb') as f:
+            contents[model] = hashlib.md5(f.read()).hexdigest()  # Part of the cache key, a retrained model may have the same name
     items, index = {}, []
 
     def add(file_hash, frame, pixels, kind, context=None):
@@ -381,7 +389,8 @@ def main():
         if context is not None:
             content += context.tobytes()
         name = hashlib.md5(content).hexdigest()[:16]
-        items.setdefault(name, dict(name=name, pixels=pixels, kind=kind, context=context, model=model))
+        model = characters if kind == 'klaymen' else args.model
+        items.setdefault(name, dict(name=name, pixels=pixels, kind=kind, context=context, upscaler=model, model=contents[model]))
         index.append(f'{file_hash:08X} {frame} {name}')
 
     add(ROOM, 0, blb.bitmap(game.load(ROOM)[1])[0], 'room')
@@ -398,7 +407,8 @@ def main():
     with ProcessPoolExecutor(6) as pool:
         for item, name in zip(images, pool.map(functools.partial(prepare, work, colors), images, chunksize=16)):
             item['input'] = name
-        upscale(work, args, sorted({item['input'] for item in images}))
+        for model in contents:
+            upscale(work, args, model, sorted({item['input'] for item in images if item['upscaler'] == model}))
         list(pool.map(functools.partial(pack, work, out, colors), images, chunksize=8))
     keep = {item['name'] for item in images}
     for path in glob.glob(f'{out}/*.hdz'):
