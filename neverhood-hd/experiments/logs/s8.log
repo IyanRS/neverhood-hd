@@ -1,0 +1,31 @@
+Start: scenes: PSNR 33.65, perceptual 3.088 | cut-outs: PSNR 28.38, perceptual 1.630
+1 min, step 301: scenes: PSNR 33.56, perceptual 3.114 | cut-outs: PSNR 28.41, perceptual 1.639
+2 min, step 660: scenes: PSNR 33.56, perceptual 3.117 | cut-outs: PSNR 28.39, perceptual 1.643
+3 min, step 1018: scenes: PSNR 33.58, perceptual 3.111 | cut-outs: PSNR 28.40, perceptual 1.637
+4 min, step 1375: scenes: PSNR 33.59, perceptual 3.109 | cut-outs: PSNR 28.41, perceptual 1.635
+5 min, step 1728: scenes: PSNR 33.60, perceptual 3.108 | cut-outs: PSNR 28.41, perceptual 1.634
+6 min, step 2083: scenes: PSNR 33.60, perceptual 3.106 | cut-outs: PSNR 28.41, perceptual 1.631
+7 min, step 2368: scenes: PSNR 33.60, perceptual 3.106 | cut-outs: PSNR 28.42, perceptual 1.631
+8 min, step 2641: scenes: PSNR 33.60, perceptual 3.106 | cut-outs: PSNR 28.42, perceptual 1.631
+9 min, step 2998: scenes: PSNR 33.59, perceptual 3.106 | cut-outs: PSNR 28.42, perceptual 1.630
+10 min, step 3356: scenes: PSNR 33.59, perceptual 3.107 | cut-outs: PSNR 28.43, perceptual 1.630
+11 min, step 3713: scenes: PSNR 33.59, perceptual 3.105 | cut-outs: PSNR 28.43, perceptual 1.629
+12 min, step 4071: scenes: PSNR 33.59, perceptual 3.104 | cut-outs: PSNR 28.44, perceptual 1.628
+13 min, step 4421: scenes: PSNR 33.60, perceptual 3.102 | cut-outs: PSNR 28.44, perceptual 1.628
+14 min, step 4773: scenes: PSNR 33.60, perceptual 3.102 | cut-outs: PSNR 28.44, perceptual 1.627
+15 min, step 5123: scenes: PSNR 33.59, perceptual 3.102 | cut-outs: PSNR 28.43, perceptual 1.627
+16 min, step 5476: scenes: PSNR 33.59, perceptual 3.101 | cut-outs: PSNR 28.43, perceptual 1.626
+17 min, step 5828: scenes: PSNR 33.59, perceptual 3.100 | cut-outs: PSNR 28.43, perceptual 1.625
+18 min, step 6182: scenes: PSNR 33.60, perceptual 3.098 | cut-outs: PSNR 28.43, perceptual 1.625
+19 min, step 6533: scenes: PSNR 33.61, perceptual 3.092 | cut-outs: PSNR 28.44, perceptual 1.623
+20 min, step 6879: scenes: PSNR 33.63, perceptual 3.087 | cut-outs: PSNR 28.45, perceptual 1.621
+21 min, step 7234: scenes: PSNR 33.64, perceptual 3.082 | cut-outs: PSNR 28.46, perceptual 1.619
+22 min, step 7577: scenes: PSNR 33.65, perceptual 3.078 | cut-outs: PSNR 28.47, perceptual 1.617
+23 min, step 7931: scenes: PSNR 33.67, perceptual 3.073 | cut-outs: PSNR 28.47, perceptual 1.615
+24 min, step 8268: scenes: PSNR 33.68, perceptual 3.070 | cut-outs: PSNR 28.48, perceptual 1.614
+25 min, step 8617: scenes: PSNR 33.69, perceptual 3.065 | cut-outs: PSNR 28.48, perceptual 1.612
+26 min, step 8954: scenes: PSNR 33.69, perceptual 3.061 | cut-outs: PSNR 28.49, perceptual 1.611
+27 min, step 9292: scenes: PSNR 33.71, perceptual 3.057 | cut-outs: PSNR 28.50, perceptual 1.610
+28 min, step 9644: scenes: PSNR 33.71, perceptual 3.055 | cut-outs: PSNR 28.51, perceptual 1.609
+29 min, step 9991: scenes: PSNR 33.72, perceptual 3.052 | cut-outs: PSNR 28.51, perceptual 1.608
+End, step 10334: scenes: PSNR 33.73, perceptual 3.050 | cut-outs: PSNR 28.52, perceptual 1.607

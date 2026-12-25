@@ -1,0 +1,32 @@
+1000 key 32
+1600 key 32
+2200 key 32
+2800 key 32
+3400 key 32
+4000 key 32
+4600 key 32
+5200 key 32
+5800 key 32
+6400 key 32
+7000 key 32
+7600 key 32
+9000 click 210 380
+12000 shot D:/neverhood-scratch/shotsc4/a12.bmp
+18000 click 420 420
+19300 shot D:/neverhood-scratch/shotsc4/b19.bmp
+20000 shot D:/neverhood-scratch/shotsc4/c20.bmp
+24000 click 470 345
+27000 shot D:/neverhood-scratch/shotsc4/d27.bmp
+30000 shot D:/neverhood-scratch/shotsc4/e30.bmp
+31000 key 289
+32000 shot D:/neverhood-scratch/shotsc4/f32.bmp
+33000 key 289
+34000 shot D:/neverhood-scratch/shotsc4/g34.bmp
+35000 click 90 325
+38000 shot D:/neverhood-scratch/shotsc4/h38.bmp
+40000 shot D:/neverhood-scratch/shotsc4/i40.bmp
+42000 shot D:/neverhood-scratch/shotsc4/j42.bmp
+44000 click 90 325
+47000 shot D:/neverhood-scratch/shotsc4/k47.bmp
+50000 shot D:/neverhood-scratch/shotsc4/l50.bmp
+52000 quit

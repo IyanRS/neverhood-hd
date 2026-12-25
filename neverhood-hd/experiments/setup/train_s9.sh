@@ -1,0 +1,1 @@
+cd /d/neverhood-train; /d/neverhood-train/venv/Scripts/python.exe "D:/neverhood-hd/repo/neverhood-hd/training/train.py" --data D:/neverhood-train/data3 --start runs/s7.pth --out runs/s9.pth --minutes 30 > runs/s9.log 2>&1; echo "exit $?"; grep -aE "^(Start|End)|^[0-9]+ min" runs/s9.log | sed -n '1p;$p' | cut -c1-200

@@ -1,0 +1,31 @@
+start NEW 34.54 2.851 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 61%, slow +0.01 fast +0.02
+3 min, step 759: NEW 34.79 2.417 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 70%, slow +0.24 fast +0.15
+6 min, step 1515: NEW 34.76 2.412 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 69%, slow +0.20 fast +0.14
+9 min, step 2281: NEW 34.77 2.405 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 70%, slow +0.22 fast +0.16
+12 min, step 3211: NEW 34.79 2.397 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 71%, slow +0.25 fast +0.18
+15 min, step 4405: NEW 34.82 2.383 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 72%, slow +0.29 fast +0.20
+18 min, step 5550: NEW 34.85 2.377 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 74%, slow +0.32 fast +0.21
+21 min, step 6459: NEW 34.87 2.371 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 75%, slow +0.34 fast +0.23
+24 min, step 7251: NEW 34.88 2.364 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 75%, slow +0.37 fast +0.23
+27 min, step 8051: NEW 34.89 2.355 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 74%, slow +0.38 fast +0.24
+30 min, step 8559: NEW 34.91 2.348 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 79%, slow +0.42 fast +0.25
+33 min, step 9155: NEW 34.93 2.348 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 78%, slow +0.45 fast +0.26
+36 min, step 9621: NEW 34.94 2.347 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 76%, slow +0.46 fast +0.27
+39 min, step 10105: NEW 34.95 2.344 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 79%, slow +0.48 fast +0.28
+42 min, step 10625: NEW 34.96 2.341 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 79%, slow +0.49 fast +0.28
+45 min, step 11399: NEW 34.98 2.336 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 81%, slow +0.50 fast +0.29
+48 min, step 12297: NEW 34.99 2.334 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 82%, slow +0.53 fast +0.29
+51 min, step 13276: NEW 35.02 2.331 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 83%, slow +0.56 fast +0.31
+54 min, step 14220: NEW 35.03 2.325 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 83%, slow +0.58 fast +0.32
+57 min, step 15193: NEW 35.09 2.313 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 89%, slow +0.64 fast +0.36
+60 min, step 16162: NEW 35.13 2.303 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 92%, slow +0.69 fast +0.41
+63 min, step 16969: NEW 35.15 2.298 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 93%, slow +0.72 fast +0.41
+66 min, step 17657: NEW 35.16 2.297 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 92%, slow +0.72 fast +0.43
+69 min, step 18700: NEW 35.19 2.293 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 93%, slow +0.75 fast +0.48
+72 min, step 19610: NEW 35.21 2.291 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 93%, slow +0.77 fast +0.48
+75 min, step 20818: NEW 35.24 2.284 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 93%, slow +0.81 fast +0.51
+78 min, step 21996: NEW 35.26 2.278 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 94%, slow +0.83 fast +0.51
+81 min, step 23222: NEW 35.27 2.276 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 94%, slow +0.84 fast +0.53
+84 min, step 24259: NEW 35.27 2.274 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 94%, slow +0.84 fast +0.54
+87 min, step 25241: NEW 35.28 2.274 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 94%, slow +0.84 fast +0.54
+end 26382 NEW 35.28 2.274 | first trial+filter 34.53 2.832 | small+filter 34.60 2.660 | small 34.53 2.559 | beats first trial in 94%, slow +0.84 fast +0.55 4.9GB

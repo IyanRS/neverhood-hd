@@ -1,0 +1,31 @@
+Start: scenes: PSNR 33.46, perceptual 3.133, unsteady 3.30 | sculpted: PSNR 35.67, perceptual 3.720, unsteady 2.63 | cut-outs: PSNR 28.10, perceptual 1.783, unsteady 1.99
+1 min, step 259: scenes: PSNR 33.28, perceptual 3.176, unsteady 3.42 | sculpted: PSNR 35.61, perceptual 3.691, unsteady 2.57 | cut-outs: PSNR 28.08, perceptual 1.791, unsteady 2.01
+2 min, step 605: scenes: PSNR 33.25, perceptual 3.184, unsteady 3.40 | sculpted: PSNR 35.59, perceptual 3.700, unsteady 2.61 | cut-outs: PSNR 28.06, perceptual 1.799, unsteady 1.99
+3 min, step 951: scenes: PSNR 33.27, perceptual 3.176, unsteady 3.39 | sculpted: PSNR 35.59, perceptual 3.699, unsteady 2.61 | cut-outs: PSNR 28.07, perceptual 1.794, unsteady 1.99
+4 min, step 1298: scenes: PSNR 33.26, perceptual 3.173, unsteady 3.38 | sculpted: PSNR 35.59, perceptual 3.701, unsteady 2.60 | cut-outs: PSNR 28.08, perceptual 1.791, unsteady 1.99
+5 min, step 1644: scenes: PSNR 33.27, perceptual 3.171, unsteady 3.38 | sculpted: PSNR 35.60, perceptual 3.701, unsteady 2.59 | cut-outs: PSNR 28.09, perceptual 1.791, unsteady 1.99
+6 min, step 1989: scenes: PSNR 33.27, perceptual 3.171, unsteady 3.38 | sculpted: PSNR 35.59, perceptual 3.705, unsteady 2.59 | cut-outs: PSNR 28.09, perceptual 1.788, unsteady 1.98
+7 min, step 2334: scenes: PSNR 33.26, perceptual 3.170, unsteady 3.38 | sculpted: PSNR 35.57, perceptual 3.707, unsteady 2.58 | cut-outs: PSNR 28.09, perceptual 1.786, unsteady 1.98
+8 min, step 2677: scenes: PSNR 33.26, perceptual 3.170, unsteady 3.38 | sculpted: PSNR 35.56, perceptual 3.707, unsteady 2.58 | cut-outs: PSNR 28.09, perceptual 1.785, unsteady 1.98
+9 min, step 3021: scenes: PSNR 33.26, perceptual 3.171, unsteady 3.38 | sculpted: PSNR 35.56, perceptual 3.708, unsteady 2.58 | cut-outs: PSNR 28.09, perceptual 1.785, unsteady 1.98
+10 min, step 3368: scenes: PSNR 33.26, perceptual 3.171, unsteady 3.38 | sculpted: PSNR 35.55, perceptual 3.709, unsteady 2.58 | cut-outs: PSNR 28.09, perceptual 1.784, unsteady 1.98
+11 min, step 3716: scenes: PSNR 33.26, perceptual 3.171, unsteady 3.37 | sculpted: PSNR 35.55, perceptual 3.710, unsteady 2.58 | cut-outs: PSNR 28.09, perceptual 1.783, unsteady 1.97
+12 min, step 4064: scenes: PSNR 33.25, perceptual 3.169, unsteady 3.36 | sculpted: PSNR 35.56, perceptual 3.708, unsteady 2.58 | cut-outs: PSNR 28.09, perceptual 1.781, unsteady 1.97
+13 min, step 4413: scenes: PSNR 33.25, perceptual 3.169, unsteady 3.36 | sculpted: PSNR 35.56, perceptual 3.708, unsteady 2.58 | cut-outs: PSNR 28.10, perceptual 1.780, unsteady 1.97
+14 min, step 4765: scenes: PSNR 33.25, perceptual 3.168, unsteady 3.35 | sculpted: PSNR 35.57, perceptual 3.708, unsteady 2.56 | cut-outs: PSNR 28.10, perceptual 1.779, unsteady 1.97
+15 min, step 5121: scenes: PSNR 33.25, perceptual 3.168, unsteady 3.35 | sculpted: PSNR 35.55, perceptual 3.713, unsteady 2.57 | cut-outs: PSNR 28.10, perceptual 1.779, unsteady 1.97
+16 min, step 5477: scenes: PSNR 33.25, perceptual 3.168, unsteady 3.36 | sculpted: PSNR 35.53, perceptual 3.716, unsteady 2.58 | cut-outs: PSNR 28.10, perceptual 1.778, unsteady 1.97
+17 min, step 5832: scenes: PSNR 33.24, perceptual 3.168, unsteady 3.36 | sculpted: PSNR 35.54, perceptual 3.714, unsteady 2.58 | cut-outs: PSNR 28.10, perceptual 1.779, unsteady 1.97
+18 min, step 6188: scenes: PSNR 33.25, perceptual 3.167, unsteady 3.36 | sculpted: PSNR 35.55, perceptual 3.707, unsteady 2.58 | cut-outs: PSNR 28.11, perceptual 1.780, unsteady 1.97
+19 min, step 6349: scenes: PSNR 33.25, perceptual 3.166, unsteady 3.36 | sculpted: PSNR 35.55, perceptual 3.704, unsteady 2.58 | cut-outs: PSNR 28.11, perceptual 1.780, unsteady 1.97
+20 min, step 6689: scenes: PSNR 33.26, perceptual 3.162, unsteady 3.35 | sculpted: PSNR 35.57, perceptual 3.699, unsteady 2.58 | cut-outs: PSNR 28.11, perceptual 1.779, unsteady 1.97
+21 min, step 7045: scenes: PSNR 33.27, perceptual 3.158, unsteady 3.35 | sculpted: PSNR 35.59, perceptual 3.696, unsteady 2.58 | cut-outs: PSNR 28.12, perceptual 1.777, unsteady 1.97
+22 min, step 7401: scenes: PSNR 33.29, perceptual 3.152, unsteady 3.35 | sculpted: PSNR 35.60, perceptual 3.696, unsteady 2.58 | cut-outs: PSNR 28.13, perceptual 1.775, unsteady 1.97
+23 min, step 7757: scenes: PSNR 33.30, perceptual 3.149, unsteady 3.35 | sculpted: PSNR 35.60, perceptual 3.696, unsteady 2.59 | cut-outs: PSNR 28.13, perceptual 1.773, unsteady 1.96
+24 min, step 8112: scenes: PSNR 33.32, perceptual 3.145, unsteady 3.34 | sculpted: PSNR 35.60, perceptual 3.696, unsteady 2.58 | cut-outs: PSNR 28.14, perceptual 1.770, unsteady 1.96
+25 min, step 8468: scenes: PSNR 33.33, perceptual 3.140, unsteady 3.33 | sculpted: PSNR 35.60, perceptual 3.698, unsteady 2.58 | cut-outs: PSNR 28.16, perceptual 1.768, unsteady 1.96
+26 min, step 8823: scenes: PSNR 33.33, perceptual 3.136, unsteady 3.32 | sculpted: PSNR 35.60, perceptual 3.699, unsteady 2.59 | cut-outs: PSNR 28.16, perceptual 1.766, unsteady 1.96
+27 min, step 9179: scenes: PSNR 33.33, perceptual 3.135, unsteady 3.33 | sculpted: PSNR 35.61, perceptual 3.699, unsteady 2.59 | cut-outs: PSNR 28.16, perceptual 1.764, unsteady 1.96
+28 min, step 9534: scenes: PSNR 33.34, perceptual 3.132, unsteady 3.32 | sculpted: PSNR 35.61, perceptual 3.698, unsteady 2.59 | cut-outs: PSNR 28.17, perceptual 1.762, unsteady 1.96
+29 min, step 9889: scenes: PSNR 33.35, perceptual 3.130, unsteady 3.33 | sculpted: PSNR 35.61, perceptual 3.697, unsteady 2.59 | cut-outs: PSNR 28.17, perceptual 1.761, unsteady 1.96
+End, step 10223: scenes: PSNR 33.36, perceptual 3.128, unsteady 3.32 | sculpted: PSNR 35.62, perceptual 3.697, unsteady 2.59 | cut-outs: PSNR 28.17, perceptual 1.760, unsteady 1.96

@@ -1,0 +1,13 @@
+Start sculpted: PSNR 32.96, perceptual 4.381, texture 67% right 0.53 | rooms: PSNR 35.41, perceptual 3.524, texture 75% right 0.59
+1 min, step 92: sculpted: PSNR 32.93, perceptual 4.149, texture 68% right 0.53 | rooms: PSNR 35.11, perceptual 3.289, texture 78% right 0.58
+2 min, step 231: sculpted: PSNR 32.75, perceptual 4.068, texture 69% right 0.52 | rooms: PSNR 34.77, perceptual 3.219, texture 82% right 0.56
+3 min, step 366: sculpted: PSNR 32.75, perceptual 4.063, texture 70% right 0.51 | rooms: PSNR 34.77, perceptual 3.215, texture 82% right 0.56
+4 min, step 500: sculpted: PSNR 32.69, perceptual 4.057, texture 70% right 0.51 | rooms: PSNR 34.67, perceptual 3.207, texture 84% right 0.55
+5 min, step 637: sculpted: PSNR 32.69, perceptual 4.056, texture 70% right 0.51 | rooms: PSNR 34.67, perceptual 3.206, texture 83% right 0.55
+6 min, step 767: sculpted: PSNR 32.70, perceptual 4.054, texture 70% right 0.51 | rooms: PSNR 34.68, perceptual 3.206, texture 83% right 0.55
+7 min, step 813: sculpted: PSNR 32.70, perceptual 4.054, texture 70% right 0.51 | rooms: PSNR 34.68, perceptual 3.206, texture 83% right 0.55
+8 min, step 948: sculpted: PSNR 32.70, perceptual 4.052, texture 70% right 0.51 | rooms: PSNR 34.68, perceptual 3.205, texture 83% right 0.55
+9 min, step 1085: sculpted: PSNR 32.70, perceptual 4.050, texture 70% right 0.51 | rooms: PSNR 34.68, perceptual 3.204, texture 83% right 0.55
+10 min, step 1221: sculpted: PSNR 32.70, perceptual 4.048, texture 70% right 0.51 | rooms: PSNR 34.67, perceptual 3.203, texture 83% right 0.55
+11 min, step 1359: sculpted: PSNR 32.69, perceptual 4.046, texture 70% right 0.51 | rooms: PSNR 34.66, perceptual 3.202, texture 84% right 0.55
+End 1492 sculpted: PSNR 32.68, perceptual 4.044, texture 70% right 0.51 | rooms: PSNR 34.64, perceptual 3.201, texture 84% right 0.55

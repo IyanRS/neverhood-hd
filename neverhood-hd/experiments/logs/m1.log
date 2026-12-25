@@ -1,0 +1,22 @@
+test clips 96 median motion 3.5
+start combined PSNR 35.07 perceptual 2.543 | single 35.07 2.543 | better in 0%, gain +0.00 dB, slow +0.00 fast +0.00
+2 min, step 398: combined PSNR 34.86 perceptual 2.462 | single 35.07 2.453 | better in 2%, gain -0.15 dB, slow -0.19 fast -0.19
+4 min, step 828: combined PSNR 35.02 perceptual 2.439 | single 35.13 2.441 | better in 10%, gain -0.09 dB, slow -0.10 fast -0.10
+6 min, step 1154: combined PSNR 35.04 perceptual 2.427 | single 35.10 2.440 | better in 28%, gain -0.04 dB, slow -0.04 fast -0.05
+8 min, step 1435: combined PSNR 35.04 perceptual 2.419 | single 35.04 2.443 | better in 53%, gain +0.00 dB, slow +0.01 fast -0.01
+10 min, step 1775: combined PSNR 35.05 perceptual 2.407 | single 35.04 2.440 | better in 53%, gain +0.01 dB, slow +0.02 fast +0.02
+12 min, step 2065: combined PSNR 35.05 perceptual 2.390 | single 35.03 2.436 | better in 55%, gain +0.01 dB, slow +0.04 fast +0.05
+14 min, step 2453: combined PSNR 35.11 perceptual 2.370 | single 35.05 2.431 | better in 68%, gain +0.04 dB, slow +0.08 fast +0.13
+16 min, step 2932: combined PSNR 35.22 perceptual 2.349 | single 35.10 2.420 | better in 72%, gain +0.08 dB, slow +0.14 fast +0.16
+18 min, step 3336: combined PSNR 35.25 perceptual 2.337 | single 35.06 2.419 | better in 83%, gain +0.15 dB, slow +0.22 fast +0.23
+20 min, step 3717: combined PSNR 35.30 perceptual 2.324 | single 35.07 2.413 | better in 89%, gain +0.20 dB, slow +0.27 fast +0.25
+22 min, step 4078: combined PSNR 35.32 perceptual 2.321 | single 35.07 2.412 | better in 91%, gain +0.21 dB, slow +0.28 fast +0.27
+24 min, step 4471: combined PSNR 35.34 perceptual 2.318 | single 35.09 2.407 | better in 90%, gain +0.22 dB, slow +0.29 fast +0.28
+26 min, step 4814: combined PSNR 35.39 perceptual 2.299 | single 35.14 2.390 | better in 90%, gain +0.21 dB, slow +0.28 fast +0.30
+28 min, step 5283: combined PSNR 35.46 perceptual 2.279 | single 35.20 2.375 | better in 88%, gain +0.21 dB, slow +0.28 fast +0.31
+30 min, step 5781: combined PSNR 35.50 perceptual 2.269 | single 35.24 2.362 | better in 85%, gain +0.24 dB, slow +0.27 fast +0.31
+32 min, step 6240: combined PSNR 35.54 perceptual 2.265 | single 35.28 2.360 | better in 85%, gain +0.22 dB, slow +0.26 fast +0.30
+34 min, step 6752: combined PSNR 35.58 perceptual 2.250 | single 35.32 2.344 | better in 86%, gain +0.22 dB, slow +0.27 fast +0.30
+36 min, step 7200: combined PSNR 35.61 perceptual 2.238 | single 35.34 2.331 | better in 84%, gain +0.22 dB, slow +0.28 fast +0.31
+38 min, step 7628: combined PSNR 35.64 perceptual 2.234 | single 35.37 2.328 | better in 85%, gain +0.22 dB, slow +0.28 fast +0.29
+end 8025 combined PSNR 35.66 perceptual 2.231 | single 35.39 2.326 | better in 89%, gain +0.24 dB, slow +0.29 fast +0.29

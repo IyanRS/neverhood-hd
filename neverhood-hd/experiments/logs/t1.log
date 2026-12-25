@@ -1,0 +1,12 @@
+Start sculpted: PSNR 32.96, perceptual 4.381, texture 67% right 0.53
+2 min, step 168: sculpted: PSNR 32.86, perceptual 4.318, texture 68% right 0.53
+4 min, step 421: sculpted: PSNR 32.52, perceptual 4.322, texture 73% right 0.53
+6 min, step 675: sculpted: PSNR 32.82, perceptual 4.302, texture 70% right 0.53
+8 min, step 933: sculpted: PSNR 32.87, perceptual 4.291, texture 70% right 0.53
+10 min, step 1189: sculpted: PSNR 32.89, perceptual 4.279, texture 70% right 0.53
+12 min, step 1449: sculpted: PSNR 32.91, perceptual 4.265, texture 70% right 0.53
+14 min, step 1708: sculpted: PSNR 32.91, perceptual 4.250, texture 70% right 0.53
+16 min, step 1969: sculpted: PSNR 32.93, perceptual 4.227, texture 70% right 0.53
+18 min, step 2226: sculpted: PSNR 32.94, perceptual 4.201, texture 70% right 0.53
+20 min, step 2489: sculpted: PSNR 32.93, perceptual 4.174, texture 70% right 0.53
+End 2744 sculpted: PSNR 32.91, perceptual 4.147, texture 71% right 0.53
