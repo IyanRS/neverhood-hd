@@ -950,7 +950,14 @@ void SurfaceSdlGraphicsManager::initGraphicsSurface() {
 	if (_videoMode.fullscreen)
 		flags |= SDL_FULLSCREEN;
 
-	_hwScreen = SDL_SetVideoMode(_videoMode.hardwareWidth, _videoMode.hardwareHeight, 16, flags);
+	// 16 bits show visible steps in dark gradients. The aspect ratio correction only supports 16 bits.
+	int bitsPerPixel = 16;
+#if SDL_VERSION_ATLEAST(2, 0, 0)
+	if (_screenFormat.bytesPerPixel >= 3 && !_videoMode.aspectRatioCorrection)
+		bitsPerPixel = 32;
+#endif
+
+	_hwScreen = SDL_SetVideoMode(_videoMode.hardwareWidth, _videoMode.hardwareHeight, bitsPerPixel, flags);
 #if SDL_VERSION_ATLEAST(2, 0, 0)
 	_isDoubleBuf = false;
 	_isHwPalette = false;
@@ -3060,7 +3067,7 @@ void SurfaceSdlGraphicsManager::deinitializeRenderer() {
 }
 
 void SurfaceSdlGraphicsManager::recreateScreenTexture() {
-	if (!_renderer)
+	if (!_renderer || !_hwScreen)
 		return;
 
 #if !SDL_VERSION_ATLEAST(3, 0, 0)
@@ -3068,7 +3075,12 @@ void SurfaceSdlGraphicsManager::recreateScreenTexture() {
 #endif
 
 	SDL_Texture *oldTexture = _screenTexture;
-	_screenTexture = SDL_CreateTexture(_renderer, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, _videoMode.hardwareWidth, _videoMode.hardwareHeight);
+#if SDL_VERSION_ATLEAST(3, 0, 0)
+	const SDL_PixelFormat format = _hwScreen->format;
+#else
+	const Uint32 format = _hwScreen->format->format;
+#endif
+	_screenTexture = SDL_CreateTexture(_renderer, format, SDL_TEXTUREACCESS_STREAMING, _videoMode.hardwareWidth, _videoMode.hardwareHeight);
 	if (_screenTexture) {
 		SDL_DestroyTexture(oldTexture);
 #if SDL_VERSION_ATLEAST(3, 0, 0)
@@ -3157,9 +3169,9 @@ SDL_Surface *SurfaceSdlGraphicsManager::SDL_SetVideoMode(int width, int height, 
 #endif
 
 #if SDL_VERSION_ATLEAST(3, 0, 0)
-	SDL_PixelFormat format = SDL_PIXELFORMAT_RGB565;
+	SDL_PixelFormat format = bpp == 32 ? SDL_PIXELFORMAT_ARGB8888 : SDL_PIXELFORMAT_RGB565;
 #else
-	Uint32 format = SDL_PIXELFORMAT_RGB565;
+	Uint32 format = bpp == 32 ? SDL_PIXELFORMAT_ARGB8888 : SDL_PIXELFORMAT_RGB565;
 #endif
 
 	_screenTexture = SDL_CreateTexture(_renderer, format, SDL_TEXTUREACCESS_STREAMING, width, height);

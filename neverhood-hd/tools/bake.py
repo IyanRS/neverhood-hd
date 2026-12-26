@@ -44,9 +44,10 @@ PIECES = [
 ]
 # Not used as the background of other pieces, because they disappear: the window opens, the button is only shown when pressed
 TEMPORARY = [0xC68C2299, 0x15288120]
-# He stands still in these, only his eyes move. The frames differ by noise, which the upscaler turns into flicker, so all
-# frames of a group are made from the average of its first animation.
+# He stands still in these, only his eyes move. The frames also differ by noise, and the upscaler makes small changes of his
+# shape out of that. So everything but his eyes comes from the average of the group's first animation.
 STILL = [[0x5420E254, 0x5900C41E], [0x582EC138, 0x5C24C018], [0x90D0D1D0]]
+LIGHT, LIGHT_BLUR = 3, 2.5  # Strength of the change of light between those frames, and how soft it is
 SHADOW = 64  # Klaymen uses the colors 1-63 in every room, 64 is his shadow
 FRINGE_COLORS = [28, 29, 30, 32, 33, 34, 35, 36, 38, 39, 40]
 STEM_BROWNS = np.float32([[5, 5, 12], [11, 19, 35], [22, 24, 55], [35, 40, 80], [62, 67, 107], [90, 99, 140]])  # BGR
@@ -170,33 +171,57 @@ def clean(pixels, colors, klaymen):
     return fill_outside(image, solid)
 
 
-def hold_still(image, still):
-    """Replaces the image with the average of others, except where something moved."""
+def find_movement(image, average, solid):
+    """Returns a soft mask of what really moved. Single dots along the outline also change a lot, but they're noise."""
+    weight = cv2.GaussianBlur(solid.astype(np.float32), (0, 0), 1.2)
+    change = cv2.GaussianBlur((image.astype(np.float32) - average) * solid[..., None], (0, 0), 1.2)
+    change = np.abs(change).max(axis=2) / np.maximum(weight, 0.3) * solid
+    _, labels = cv2.connectedComponents((change > 16).astype(np.uint8))
+    moved = np.isin(labels, np.setdiff1d(labels[change > 35], 0)).astype(np.uint8)
+    return cv2.GaussianBlur(cv2.dilate(moved, np.ones((3, 3), np.uint8)).astype(np.float32), (0, 0), 0.8)
+
+
+def hold_still(item, colors):
+    """Returns the average picture of an animation in which he stands still, this frame, and a mask of what moved in it."""
+    still = [clean(pixels, colors, True) for pixels in item['still']]
     average = np.mean(still, axis=0, dtype=np.float32)
-    if any(np.array_equal(image, other) for other in still):
-        return average.round().astype(np.uint8)
-    change = np.abs(cv2.GaussianBlur(image.astype(np.float32) - average, (0, 0), 1.2)).max(axis=2)
-    moved = cv2.dilate((change > 16).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(np.float32)
-    moved = cv2.GaussianBlur(moved, (0, 0), 1)[..., None]
-    return (average + (image - average) * moved).round().astype(np.uint8)
+    image, moved = average, np.zeros(average.shape[:2], np.float32)
+    if not any(np.array_equal(item['pixels'], pixels) for pixels in item['still']):
+        image = clean(item['pixels'], colors, True)
+        moved = find_movement(image, average, body(np.pad(item['pixels'], PAD)) & body(np.pad(item['still'][0], PAD)))
+        image = average + (image - average) * moved[..., None]
+    return average.round().astype(np.uint8), image.round().astype(np.uint8), moved
+
+
+def light_change(item, colors, moved):
+    """Returns how much brighter this frame is than the average one, without the details. The lamps flickered a little."""
+    frames = [item['pixels'], *item['still']]
+    solid = np.logical_and.reduce([body(pixels) for pixels in frames]) & (moved < 0.01)
+    light = [brightness(colors[pixels][..., ::-1]) for pixels in frames]
+    change = (light[0] - np.mean(light[1:], axis=0)) * solid
+    weight = cv2.GaussianBlur(solid.astype(np.float32), (0, 0), LIGHT_BLUR)
+    return LIGHT * cv2.GaussianBlur(change, (0, 0), LIGHT_BLUR) / np.maximum(weight, 0.05)
 
 
 def prepare(work, colors, item):
-    """Writes the upscaler's input and returns its name, which depends on the content."""
+    """Writes the upscaler's inputs and returns their names, which depend on the content. The second one is what stands still."""
     kind = item['kind']
     if kind == 'piece':
-        image = item['context']
+        images = [item['context']]
     elif kind == 'room':
-        image = np.ascontiguousarray(np.pad(colors[item['pixels']][..., ::-1], ((PAD, PAD), (PAD, PAD), (0, 0)), 'edge'))
+        images = [np.ascontiguousarray(np.pad(colors[item['pixels']][..., ::-1], ((PAD, PAD), (PAD, PAD), (0, 0)), 'edge'))]
+    elif item['still']:
+        average, image, _ = hold_still(item, colors)
+        images = [image, average]
     else:
-        image = clean(item['pixels'], colors, kind == 'klaymen')
-        if item['still']:
-            image = hold_still(image, [clean(pixels, colors, True) for pixels in item['still']])
-    name = hashlib.md5(image.tobytes() + repr((image.shape, item['model'])).encode()).hexdigest()[:16]
-    path = f'{work}/in/{name}.png'
-    if not os.path.exists(path):
-        cv2.imwrite(path, image, [cv2.IMWRITE_PNG_COMPRESSION, 1])
-    return name
+        images = [clean(item['pixels'], colors, kind == 'klaymen')]
+    names = []
+    for image in images:
+        names.append(hashlib.md5(image.tobytes() + repr((image.shape, item['model'])).encode()).hexdigest()[:16])
+        path = f'{work}/in/{names[-1]}.png'
+        if not os.path.exists(path):
+            cv2.imwrite(path, image, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+    return names
 
 
 def enlarge_mask(mask, blur, mode='constant', corners=0.0):
@@ -300,7 +325,7 @@ def soft_shadow(pixels):
 def pack(work, out, colors, item):
     pixels, kind = item['still'][0] if item['still'] else item['pixels'], item['kind']
     border = SCALE * PAD
-    image = cv2.imread(f"{work}/up/{item['input']}.png")[border:-border, border:-border].astype(np.float32)
+    image = cv2.imread(f"{work}/up/{item['inputs'][0]}.png")[border:-border, border:-border].astype(np.float32)
     height, width = pixels.shape
     if kind == 'room':
         alpha = np.ones(image.shape[:2], np.float32)
@@ -318,8 +343,18 @@ def pack(work, out, colors, item):
     elif kind == 'cursor':
         alpha = enlarge_mask(pixels > 0, 0.7)
     else:
-        original = cv2.imread(f"{work}/in/{item['input']}.png")[PAD:-PAD, PAD:-PAD].astype(np.float32)
-        image = restore_light(image, original, body(pixels))
+        def finished(name):
+            upscaled = cv2.imread(f'{work}/up/{name}.png')[border:-border, border:-border].astype(np.float32)
+            return restore_light(upscaled, cv2.imread(f'{work}/in/{name}.png')[PAD:-PAD, PAD:-PAD].astype(np.float32), body(pixels))
+
+        image = finished(item['inputs'][0])
+        if item['still']:
+            moved = hold_still(item, colors)[2][PAD:-PAD, PAD:-PAD]
+            still = finished(item['inputs'][1])
+            image = still + (image - still) * np.clip(enlarge(moved), 0, 1)[..., None]
+            # Brighter or darker in the same color
+            change = enlarge(light_change(item, colors, moved)) / np.maximum(cv2.GaussianBlur(brightness(image), (0, 0), 4), 24)
+            image = np.clip(image * (1 + change[..., None]), 0, 255)
         a = smooth_outline(body(pixels, keep_corners=True))
         s = soft_shadow(pixels) * (1 - a)
         alpha = a + s
@@ -432,10 +467,10 @@ def main():
     print(f'{len(index)} frames, {len(items)} unique images')
     images = list(items.values())
     with ProcessPoolExecutor(6) as pool:
-        for item, name in zip(images, pool.map(functools.partial(prepare, work, colors), images, chunksize=16)):
-            item['input'] = name
+        for item, names in zip(images, pool.map(functools.partial(prepare, work, colors), images, chunksize=16)):
+            item['inputs'] = names
         for model in contents:
-            upscale(work, args, model, sorted({item['input'] for item in images if item['upscaler'] == model}))
+            upscale(work, args, model, sorted({name for item in images if item['upscaler'] == model for name in item['inputs']}))
         list(pool.map(functools.partial(pack, work, out, colors), images, chunksize=8))
     keep = {item['name'] for item in images}
     for path in glob.glob(f'{out}/*.hdz'):
