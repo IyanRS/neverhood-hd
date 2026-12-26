@@ -125,3 +125,21 @@ def frame_offsets(data, file_hash):
         if h == file_hash:
             return [struct.unpack_from('<hh', data, info + start + 32 * k + 6) for k in range(frame_count)]
     return []
+
+
+def frame_positions(data, file_hash):
+    """Returns where an animation's frames are drawn, including how far he has walked."""
+    count, info = struct.unpack_from('<HH', data)
+    for i in range(count):
+        h, frame_count, start = struct.unpack_from('<IHH', data, 12 + 8 * i)
+        if h == file_hash:
+            break
+    else:
+        return []
+    positions, walked = [], np.zeros(2, int)
+    for k in range(frame_count):
+        x, y, _, _, dx, dy = struct.unpack_from('<6h', data, info + start + 32 * k + 6)
+        if k:
+            walked += dx, dy
+        positions.append((x + int(walked[0]), y + int(walked[1])))
+    return positions
