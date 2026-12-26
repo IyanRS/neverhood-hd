@@ -33,6 +33,8 @@ enum { kHdScale = 4 };
 struct HdImage {
 	int _width, _height; // Size of the original image
 	Graphics::Surface _surface;
+	bool _isVideo; // Has its own colors, independent of the palette
+	HdImage() : _width(0), _height(0), _isVideo(false) {}
 	~HdImage() { _surface.free(); }
 };
 
@@ -55,11 +57,14 @@ public:
 	void toggle() { _enabled = !_enabled; }
 	HdImagePtr getImage(uint32 fileHash, uint frameIndex);
 	void bind(const Graphics::Surface *surface, uint32 fileHash, uint frameIndex, bool flipX, bool flipY);
+	void bindVideo(const Graphics::Surface *surface, const HdImagePtr &image);
 	void unbind(const Graphics::Surface *surface);
 	HdBinding getBinding(const Graphics::Surface *surface) const;
 	void setPalette(const byte *palette);
 	void blit(const RenderItem &renderItem, const Common::Rect &clipRect);
 	void expand(const Graphics::Surface &backScreen);
+	void drawDoubleVideo(const Graphics::Surface &surface, int destX, int destY, const Graphics::Surface &backScreen);
+	Common::Path getVideoPath(uint32 fileHash) const;
 	void updateCursor(const Graphics::Surface &cursor, uint32 fileHash, int sheetX, int sheetY, int hotspotX, int hotspotY);
 	const Graphics::Surface &getScreen() const { return _screen; }
 protected:

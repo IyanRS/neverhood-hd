@@ -113,6 +113,20 @@ void HdArt::bind(const Graphics::Surface *surface, uint32 fileHash, uint frameIn
 	}
 }
 
+void HdArt::bindVideo(const Graphics::Surface *surface, const HdImagePtr &image) {
+	if (image && image->_width == surface->w && image->_height == surface->h) {
+		HdBinding binding;
+		binding._image = image;
+		_bindings[surface] = binding;
+	} else {
+		_bindings.erase(surface);
+	}
+}
+
+Common::Path HdArt::getVideoPath(uint32 fileHash) const {
+	return _path.appendComponent("videos").appendComponent(Common::String::format("%08X.avi", fileHash));
+}
+
 void HdArt::unbind(const Graphics::Surface *surface) {
 	_bindings.erase(surface);
 }
@@ -185,6 +199,7 @@ void HdArt::blit(const RenderItem &item, const Common::Rect &clipRect) {
 		return;
 	}
 
+	const bool hasDelta = _hasDelta && !image->_isVideo;
 	const int hdWidth = image->_surface.w, hdHeight = image->_surface.h;
 	for (int y = y0 * kHdScale; y < y1 * kHdScale; y++) {
 		const int surfaceY = (item._srcY - item._destY) * kHdScale + y;
@@ -196,7 +211,7 @@ void HdArt::blit(const RenderItem &item, const Common::Rect &clipRect) {
 		uint32 *dest = (uint32 *)_screen.getBasePtr(x0 * kHdScale, y);
 		int surfaceX = (item._srcX - item._destX + x0) * kHdScale;
 		const int surfaceEndX = MIN(surfaceX + (x1 - x0) * kHdScale, hdWidth);
-		if (!item._transparent && !item._hd._flipX && !_hasDelta) {
+		if (!item._transparent && !item._hd._flipX && !hasDelta) {
 			memcpy(dest, source + surfaceX, (surfaceEndX - surfaceX) * 4);
 			continue;
 		}
@@ -208,7 +223,7 @@ void HdArt::blit(const RenderItem &item, const Common::Rect &clipRect) {
 			if (alpha == 0)
 				continue;
 			int r = (color >> 16) & 0xFF, g = (color >> 8) & 0xFF, b = color & 0xFF;
-			if (_hasDelta) {
+			if (hasDelta) {
 				if (surfaceX / kHdScale != lastX) {
 					lastX = surfaceX / kHdScale;
 					index = indices[lastX];
@@ -264,6 +279,51 @@ void HdArt::expand(const Graphics::Surface &backScreen) {
 				*dest++ = _colors[source[x]];
 		for (int row = 1; row < kHdScale; row++)
 			memcpy(_screen.getBasePtr(0, y * kHdScale + row), first, _screen.pitch);
+	}
+}
+
+// The average of all four channels at once. Rounding down and then up keeps the brightness.
+static inline uint32 averageDown(uint32 a, uint32 b) {
+	return (a & b) + (((a ^ b) & 0xFEFEFEFE) >> 1);
+}
+
+static inline uint32 averageUp(uint32 a, uint32 b) {
+	return (a | b) - (((a ^ b) & 0xFEFEFEFE) >> 1);
+}
+
+static inline uint32 mixQuarter(uint32 near, uint32 far) {
+	return averageUp(near, averageDown(near, far));
+}
+
+void HdArt::drawDoubleVideo(const Graphics::Surface &surface, int destX, int destY, const Graphics::Surface &backScreen) {
+	const HdImagePtr image = getBinding(&surface)._image;
+	if (!image || destX < 0 || destY < 0 || destX + surface.w * 2 > backScreen.w || destY + surface.h * 2 > backScreen.h)
+		return;
+	const int width = image->_surface.w, height = image->_surface.h;
+	Common::Array<uint32> mixed(width);
+	for (int y = 0; y < height * 2; y++) {
+		const int nearY = y / 2, farY = CLIP(nearY + ((y & 1) ? 1 : -1), 0, height - 1);
+		const uint32 *near = (const uint32 *)image->_surface.getBasePtr(0, nearY);
+		const uint32 *far = (const uint32 *)image->_surface.getBasePtr(0, farY);
+		for (int x = 0; x < width; x++)
+			mixed[x] = mixQuarter(near[x], far[x]);
+		uint32 *dest = (uint32 *)_screen.getBasePtr(destX * kHdScale, destY * kHdScale + y);
+		dest[0] = mixed[0];
+		for (int x = 0; x < width - 1; x++) {
+			dest[x * 2 + 1] = mixQuarter(mixed[x], mixed[x + 1]);
+			dest[x * 2 + 2] = mixQuarter(mixed[x + 1], mixed[x]);
+		}
+		dest[width * 2 - 1] = mixed[width - 1];
+	}
+
+	// Subtitles are only in the back screen, where it differs from the video
+	for (int y = 0; y < surface.h * 2; y++) {
+		const byte *original = (const byte *)surface.getBasePtr(0, y / 2);
+		const byte *shown = (const byte *)backScreen.getBasePtr(destX, destY + y);
+		for (int x = 0; x < surface.w * 2; x++)
+			if (shown[x] != original[x / 2])
+				_screen.fillRect(Common::Rect((destX + x) * kHdScale, (destY + y) * kHdScale,
+					(destX + x + 1) * kHdScale, (destY + y + 1) * kHdScale), _colors[shown[x]]);
 	}
 }
 

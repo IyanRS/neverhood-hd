@@ -5,8 +5,8 @@ An unofficial fan experiment: *The Neverhood* (1996) with high resolution art, b
 This is a fork of [ScummVM](https://www.scummvm.org/). For ScummVM itself, see
 [its own README](https://github.com/scummvm/scummvm#readme).
 
-**Status: early prototype.** The first room and all of Klaymen's main animations can be shown in HD. Every other
-room, and all videos, show the original art.
+**Status: early prototype.** The first room, all of Klaymen's main animations, and the videos can be shown in HD, such as
+the walks seen through his eyes and the cutscenes. Every other room shows the original art.
 
 **You need your own copy of the game.** This repository contains no game files, no art made from them and no
 screenshots. The HD art is generated on your computer, from your copy. Please don't share the generated art.
@@ -18,15 +18,19 @@ true color picture is drawn from the same render queue:
 
 - Each sprite is looked up by its resource hash and frame number. Anything without HD art falls back to the original.
 - Fades and palette changes are applied as the difference between the current palette and the one the art was made with.
+- Videos keep playing in the background in their original form, for the pace and the sound. The HD pictures come from an
+  MJPEG file with the same frames, and are drawn on top.
 - The game logic is unchanged.
 
-The main code is in [`engines/neverhood/hdart.cpp`](engines/neverhood/hdart.cpp) and
+The main code is in [`engines/neverhood/hdart.cpp`](engines/neverhood/hdart.cpp),
+[`engines/neverhood/hdvideo.cpp`](engines/neverhood/hdvideo.cpp) and
 [`engines/neverhood/screen.cpp`](engines/neverhood/screen.cpp). To build without SDL there is also a small Windows
 window and sound backend, in `backends/graphics/null/win32-graphics.h` and `backends/mixer/null/win32-mixer.h`.
 
 ## Building (Windows)
 
-You need Git Bash and a [MinGW-w64](https://www.mingw-w64.org/) GCC in the `PATH`. Clone into a short path.
+You need Git Bash and a [MinGW-w64](https://www.mingw-w64.org/) GCC in the `PATH`. Clone into a short path. HD videos also
+need [libjpeg-turbo](https://libjpeg-turbo.org/) where the compiler finds it. Without it the game shows the original videos.
 
 ```bash
 ./neverhood-hd/build.sh
@@ -43,6 +47,15 @@ python neverhood-hd/tools/bake.py --game "D:/Neverhood" --upscaler realesrgan-nc
 ```
 
 `--game` is the folder with the `.blb` files. This creates about 1,850 images and takes 2 to 4 minutes on an RTX 3060 Ti.
+
+The videos are separate, and optional:
+
+```bash
+python neverhood-hd/tools/video.py --game "D:/Neverhood" --upscaler realesrgan-ncnn-vulkan.exe
+```
+
+All 537 videos take 40 to 60 minutes on an RTX 3060 Ti, and about 6 GB. You can stop at any time, finished videos are
+kept. Videos which aren't upscaled yet are shown in their original form. To upscale only some of them, add their hashes.
 
 The model, `neverhood-x4`, is a small one which was trained to undo the reduction to 256 colors. See
 [training](neverhood-hd/training/README.md) to improve it.

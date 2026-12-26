@@ -146,7 +146,7 @@ void NeverhoodSmackerDecoder::forceSeekToFrame(uint frame) {
 SmackerPlayer::SmackerPlayer(NeverhoodEngine *vm, Scene *scene, uint32 fileHash, bool doubleSurface, bool flag, bool paused)
 	: Entity(vm, 0), _scene(scene), _doubleSurface(doubleSurface), _videoDone(false), _paused(paused),
 	_palette(nullptr), _smackerDecoder(nullptr), _smackerSurface(nullptr), _stream(nullptr), _smackerFirst(true),
-	_drawX(-1), _drawY(-1) {
+	_drawX(-1), _drawY(-1), _hdBoundFrame(nullptr) {
 
 	SetUpdateHandler(&SmackerPlayer::update);
 
@@ -181,6 +181,18 @@ void SmackerPlayer::open(uint32 fileHash, bool keepLastFrame) {
 	_smackerDecoder = new NeverhoodSmackerDecoder();
 	_smackerDecoder->loadStream(_stream);
 
+	if (_vm->_screen->isHdScreen()) {
+		_hdVideo.reset(new HdVideo());
+		if (!_hdVideo->open(_vm->_screen->getHdArt().getVideoPath(fileHash))) {
+			debug(0, "SmackerPlayer: No HD video for %08X", fileHash);
+			_hdVideo.reset();
+		} else if (_hdVideo->getFrameCount() != _smackerDecoder->getFrameCount()) {
+			warning("SmackerPlayer: The HD video %08X has %u frames instead of %u", fileHash,
+				_hdVideo->getFrameCount(), _smackerDecoder->getFrameCount());
+			_hdVideo.reset();
+		}
+	}
+
 	_palette = new Palette(_vm);
 	_palette->usePalette();
 
@@ -190,6 +202,10 @@ void SmackerPlayer::open(uint32 fileHash, bool keepLastFrame) {
 }
 
 void SmackerPlayer::close() {
+	if (_hdBoundFrame)
+		_vm->_screen->getHdArt().unbind(_hdBoundFrame);
+	_hdBoundFrame = nullptr;
+	_hdVideo.reset();
 	if (_smackerDecoder)
 		_smackerDecoder->stop();
 	delete _smackerDecoder;
@@ -267,6 +283,11 @@ void SmackerPlayer::updateFrame() {
 	const Graphics::Surface *smackerFrame = _smackerDecoder->decodeNextFrame();
 
 	_smackerSurface->frameNumber = _smackerDecoder->getCurFrame();
+
+	if (_hdVideo && smackerFrame) {
+		_hdBoundFrame = smackerFrame;
+		_vm->_screen->getHdArt().bindVideo(smackerFrame, _hdVideo->getFrame(_smackerDecoder->getCurFrame()));
+	}
 
 	if (_smackerFirst) {
 		_smackerSurface->setSmackerFrame(smackerFrame);

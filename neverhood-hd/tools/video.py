@@ -1,0 +1,216 @@
+"""Upscales the game's videos, with less flicker than frame by frame. Run bake.py first.
+
+    python video.py --game "D:/Neverhood" --upscaler realesrgan-ncnn-vulkan.exe 04088A09 0008C000
+
+Every frame is averaged with the frames around it first, where they show the same thing. Without names, all videos are
+upscaled. The results are MJPEG videos without sound, in the folder videos of the HD art. The game finds them there.
+"""
+import argparse
+import functools
+import os
+import shutil
+import struct
+import time
+from concurrent.futures import ProcessPoolExecutor
+
+import cv2
+import numpy as np
+
+import blb
+from bake import ROOT, upscale
+from tracking import Tracker, sample
+
+VIDEO = 10          # resource type
+REACH = 3           # frames before and after which are used
+TOLERANCE = 14      # difference in color where a pixel counts about half, of 255
+BATCH = 1500        # frames on the disk at once
+PIECE = 40          # frames of a video which are prepared together
+MARGIN = 8          # frames around a piece, to find cuts and frames to average
+
+
+def read_video(path):
+    video, frames = cv2.VideoCapture(path), []
+    rate = video.get(cv2.CAP_PROP_FPS)
+    while True:
+        ok, frame = video.read()
+        if not ok:
+            return frames, rate
+        frames.append(frame)
+
+
+def find_cuts(frames):
+    """Returns the frames which start a new scene"""
+    flow = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST)
+    size = 80, frames[0].shape[0] // 4
+    small = [cv2.resize(cv2.GaussianBlur(f, (0, 0), 1.5), size, interpolation=cv2.INTER_AREA) for f in frames]
+    grays = [cv2.cvtColor(s, cv2.COLOR_BGR2GRAY) for s in small]
+    yy, xx = np.mgrid[0:size[1], 0:size[0]].astype(np.float32)
+    # How much of the picture can't be explained by moving the frame before
+    new = [0.0]
+    for i in range(1, len(small)):
+        change = np.abs(small[i].astype(int) - small[i - 1]).max(2)
+        if (change > 18).mean() < 0.12:
+            new.append(0.0)
+            continue
+        f = flow.calc(grays[i], grays[i - 1], None)
+        moved = np.abs(sample(small[i - 1], xx + f[..., 0], yy + f[..., 1]).astype(int) - small[i]).max(2)
+        lit = np.maximum(small[i].max(2), small[i - 1].max(2)) > 24
+        new.append(float((np.minimum(moved, change) > 20)[lit].mean()) if lit.mean() > 0.03 else float((change > 40).mean()))
+    cuts = []
+    for i in range(1, len(new)):
+        around = new[max(1, i - 6):i] + new[i + 1:i + 7]
+        usual = np.median(around) if around else 0
+        if new[i] > 0.3 and new[i] > 2 * usual + 0.1 and new[i] == max(new[max(0, i - 1):i + 2]):
+            cuts.append(i)
+    return cuts
+
+
+def soften(image, blur=1.2):
+    return cv2.GaussianBlur(image.astype(np.float32), (9, 9), blur, borderType=cv2.BORDER_REPLICATE)
+
+
+def average(frame, soft, others):
+    """Averages the frame with others where the colors around the pixel are alike. soft: the softened frame,
+    others: (frame, softened frame, x, y, trusted)"""
+    total, weights = frame.astype(np.float32), np.ones(frame.shape[:2], np.float32)
+    for other, other_soft, x, y, ok in others:
+        if not ok.any():
+            continue
+        moved = cv2.remap(other, x, y, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE).astype(np.float32)
+        difference = cv2.transform((sample(other_soft, x, y) - soft) ** 2, np.ones((1, 3), np.float32))
+        weight = cv2.exp(difference / (-2 * TOLERANCE ** 2)) * soften(ok, 0.8)
+        total += moved * cv2.merge([weight] * 3)
+        weights += weight
+    return cv2.convertScaleAbs(total / cv2.merge([weights] * 3))
+
+
+def steady(frames, first, last):
+    """Returns the frames from first to before last with less flicker"""
+    result = []
+    borders = [0, *find_cuts(frames), len(frames)]
+    for start, end in zip(borders, borders[1:]):
+        scene = frames[start:end]
+        tracker = Tracker(scene)
+        soft = [soften(frame) for frame in scene]
+        for k in range(max(0, first - start), min(len(scene), last - start)):
+            near = [j for j in range(max(0, k - REACH), min(len(scene), k + REACH + 1)) if j != k]
+            result.append(average(scene[k], soft[k], [(scene[j], soft[j], *tracker.track(k, j, still=False)) for j in near]))
+            tracker.forget(k + 1 - REACH)
+    return result
+
+
+def prepare(work, filtered, piece):
+    """Writes some frames of a video as pictures for the upscaler"""
+    name, start, end = piece
+    cv2.setNumThreads(1)
+    frames = read_video(f'{work}/{name}.smk')[0]
+    first = max(0, start - MARGIN)
+    frames = frames[first:end + MARGIN]
+    if filtered and len(frames) > 1:
+        frames = steady(frames, start - first, end - first)
+    else:
+        frames = frames[start - first:end - first]
+    for k, frame in enumerate(frames, start):
+        cv2.imwrite(f'{work}/in/{name}_{k:04d}.png', frame, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+
+
+def write_avi(path, frames, count, rate, size):
+    """Writes JPEG pictures as a video. OpenCV can do that too, but ignores the quality."""
+    def chunk(tag, data):
+        return tag + struct.pack('<I', len(data)) + data + b'\0' * (len(data) % 2)
+
+    width, height = size
+    header = struct.pack('<14I', round(1e6 / rate), 0, 0, 0x10, count, 0, 1, 0, width, height, 0, 0, 0, 0)
+    stream = b'vidsMJPG' + struct.pack('<10I4H', 0, 0, 0, 1000, round(rate * 1000), 0, count, 0, 0xFFFFFFFF, 0, 0, 0, width, height)
+    picture = struct.pack('<IiiHH4sIiiII', 40, width, height, 1, 24, b'MJPG', width * height * 3, 0, 0, 0, 0)
+    lists = chunk(b'LIST', b'strl' + chunk(b'strh', stream) + chunk(b'strf', picture))
+    head = b'AVI ' + chunk(b'LIST', b'hdrl' + chunk(b'avih', header) + lists)
+    index, position = [], 4
+    with open(path, 'wb') as f:
+        f.write(b'RIFF\0\0\0\0' + head + b'LIST\0\0\0\0movi')
+        for frame in frames:
+            index.append(struct.pack('<4s3I', b'00dc', 0x10, position, len(frame)))
+            data = chunk(b'00dc', frame)
+            f.write(data)
+            position += len(data)
+        f.write(chunk(b'idx1', b''.join(index)))
+        total = f.tell()
+        f.seek(4)
+        f.write(struct.pack('<I', total - 8))
+        f.seek(8 + len(head) + 4)
+        f.write(struct.pack('<I', position))
+
+
+def pack(work, out, quality, video):
+    name, count, rate = video
+
+    def pictures():
+        for k in range(count):
+            path = f'{work}/up/{name}_{k:04d}.jpg'
+            yield cv2.imencode('.jpg', cv2.imread(path), [cv2.IMWRITE_JPEG_QUALITY, quality])[1].tobytes()
+            os.remove(path)
+            os.remove(f'{work}/in/{name}_{k:04d}.png')
+
+    size = cv2.imread(f'{work}/up/{name}_0000.jpg').shape[1::-1]
+    write_avi(f'{work}/{name}.avi', pictures(), count, rate, size)
+    shutil.move(f'{work}/{name}.avi', f'{out}/{name}.avi')
+    os.remove(f'{work}/{name}.smk')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--game', required=True, help='folder with the .blb files')
+    parser.add_argument('--upscaler', required=True, help='path to realesrgan-ncnn-vulkan')
+    parser.add_argument('--models', default=os.path.join(ROOT, 'models'), help='folder with the model')
+    parser.add_argument('--model', default='neverhood-x4')
+    parser.add_argument('--work', default=os.path.join(ROOT, 'work-video'), help='folder for temporary files')
+    parser.add_argument('--out', default=os.path.join(ROOT, 'hd', 'videos'), help='finished videos in this folder are kept')
+    parser.add_argument('--quality', type=int, default=90, help='of the MJPEG videos, up to 100')
+    parser.add_argument('--no-filter', action='store_true', help='upscale frame by frame, to compare')
+    parser.add_argument('--threads', type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    parser.add_argument('names', nargs='*', help='hashes of the videos, default: all')
+    args = parser.parse_args()
+    args.upscaler, args.models, work, out = map(os.path.abspath, (args.upscaler, args.models, args.work, args.out))
+    shutil.rmtree(f'{work}/in', ignore_errors=True)
+    shutil.rmtree(f'{work}/up', ignore_errors=True)
+    for folder in (f'{work}/in', f'{work}/up', out):
+        os.makedirs(folder, exist_ok=True)
+
+    game = blb.Game(args.game)
+    hashes = [int(name, 16) for name in args.names] or [h for h, (_, entry) in game.entries.items() if entry[0] == VIDEO]
+    todo = []
+    for file_hash in dict.fromkeys(hashes):
+        name = f'{file_hash:08X}'
+        if os.path.exists(f'{out}/{name}.avi'):
+            continue
+        with open(f'{work}/{name}.smk', 'wb') as f:
+            f.write(game.load(file_hash)[1])
+        frames, rate = read_video(f'{work}/{name}.smk')
+        if frames:
+            todo.append((name, len(frames), rate))
+    print(f'{len(todo)} videos, {sum(v[1] for v in todo)} frames')
+
+    begin, spent, done = time.time(), dict.fromkeys(('filter', 'upscale', 'pack'), 0.0), 0
+    with ProcessPoolExecutor(args.threads) as pool:
+        while todo:
+            count = 1
+            while count < len(todo) and sum(v[1] for v in todo[:count + 1]) <= BATCH:
+                count += 1
+            videos, todo = todo[:count], todo[count:]
+            t = [time.time()]
+            pieces = [(name, i, min(i + PIECE, frames)) for name, frames, _ in videos for i in range(0, frames, PIECE)]
+            list(pool.map(functools.partial(prepare, work, not args.no_filter), pieces))
+            t.append(time.time())
+            upscale(work, args, args.model, [f'{name}_{k:04d}' for name, frames, _ in videos for k in range(frames)], 'jpg')
+            t.append(time.time())
+            list(pool.map(functools.partial(pack, work, out, args.quality), videos))
+            t.append(time.time())
+            for i, part in enumerate(spent):
+                spent[part] += t[i + 1] - t[i]
+            done += sum(v[1] for v in videos)
+            print(f'{done} frames done, {len(todo)} videos left, {time.time() - begin:.0f} s', flush=True)
+    print('Done: ' + out, '(' + ', '.join(f'{part} {seconds:.0f} s' for part, seconds in spent.items()) + ')')
+
+
+if __name__ == '__main__':
+    main()

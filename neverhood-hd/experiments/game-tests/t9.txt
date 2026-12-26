@@ -1,0 +1,16 @@
+0 start 0x1A214010 0 1
+2000 shot 9a.bmp
+3000 click 20 240
+3700 shot 9b.bmp
+7000 shot 9c.bmp
+8000 click 20 240
+8700 shot 9d.bmp
+12000 shot 9e.bmp
+12500 key 289
+13000 shot 9f.bmp
+13500 key 289
+14000 click 320 240
+14700 shot 9g.bmp
+15500 shot 9h.bmp
+24000 shot 9i.bmp
+25000 quit

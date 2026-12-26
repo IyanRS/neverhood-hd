@@ -110,6 +110,8 @@ protected:
 	bool _redrawAll;
 	int16 _yOffset, _savedYOffset;
 	bool _fullRefresh;
+	const Graphics::Surface *_doubleSurface; // Drawn since the last update
+	int16 _doubleX, _doubleY;
 	RenderQueue *_renderQueue, *_prevRenderQueue;
 };
 

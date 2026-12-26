@@ -7,9 +7,11 @@
 
 The program has to be built with the null backend (configure --backend=null). The time is simulated and the random
 numbers always start the same, so two runs of the same game give the same pictures. --real-time plays at normal speed.
+A script which begins with "0 start MODULE SCENE VIEW" doesn't play from the beginning. MODULE is a hash from
+GameModule::createModule, VIEW the position in a place seen through Klaymen's eyes.
 The pictures show the game's art: keep them out of the repository.
 """
-import argparse, os, subprocess, sys, time
+import argparse, os, struct, subprocess, sys, time
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -26,19 +28,34 @@ savepath={saves}
 """
 
 
+def write_save(path, module, scene, view):
+    """Writes a saved game which only knows where Klaymen is. The numbers are from gamevars.h."""
+    values = {0x91080831: module, 0x108A4870: scene, 0x82C80875: 0, 0x4200189E: view}
+    data = struct.pack('<IB', 0, 0)
+    data += struct.pack('>4sIBHHB8B', b'THMB', 22, 2, 0, 0, 2, 3, 2, 3, 8, 11, 5, 0, 0) + bytes(17)
+    data += struct.pack('<IIIhh', len(values) + 1, 0, 0, 1, -1)
+    for i, (key, value) in enumerate(values.items(), 2):
+        data += struct.pack('<IIhh', key, value, -1, i if i <= len(values) else -1)
+    open(path, 'wb').write(data)
+
+
 def read_script(name, out):
-    """Returns the script with its pictures going to the folder out, the names of the pictures, and its length in ms."""
-    lines, shots, end = [], [], 0
+    """Returns the script with its pictures going to the folder out, the names of the pictures, its length in ms, and
+    where it starts."""
+    lines, shots, end, place = [], [], 0, None
     for line in open(os.path.join(HERE, name + '.txt')):
         parts = line.strip().split(None, 2)
         if len(parts) < 2:
             continue
         end = max(end, int(parts[0]))
+        if parts[1] == 'start':
+            place = [int(n, 0) for n in parts[2].split()]
+            continue
         if parts[1] == 'shot':
             shots.append(parts[2].replace('\\', '/').split('/')[-1])
             parts[2] = os.path.join(out, shots[-1])
         lines.append(' '.join(parts))
-    return '\n'.join(lines) + '\n', shots, end
+    return '\n'.join(lines) + '\n', shots, end, place
 
 
 def start(name, a):
@@ -47,19 +64,21 @@ def start(name, a):
     os.makedirs(saves, exist_ok=True)
     for old in os.listdir(saves):
         os.remove(os.path.join(saves, old))
-    script, shots, end = read_script(name, a.out)
+    script, shots, end, place = read_script(name, a.out)
     for shot in shots:
         if os.path.exists(os.path.join(a.out, shot)):
             os.remove(os.path.join(a.out, shot))
     settings = SETTINGS.format(game=a.game, saves=saves) + (f'hd_art={a.art}\n' if a.art else '')
     open(os.path.join(work, 'script.txt'), 'w').write(script)
     open(os.path.join(work, 'settings.ini'), 'w').write(settings)
+    if place:
+        write_save(os.path.join(saves, 'neverhood.000'), *place)
     env = dict(os.environ, NH_HIDDEN='1', NH_SCRIPT=os.path.join(work, 'script.txt'))
     env.pop('NH_FAST', None)
     if not a.real_time:
         env['NH_FAST'] = '1'
-    process = subprocess.Popen([a.program, '-c', os.path.join(work, 'settings.ini'), '--random-seed=1', '-d0', 'neverhood'],
-        env=env, cwd=work, stdout=open(os.path.join(work, 'log.txt'), 'w'), stderr=subprocess.STDOUT)
+    process = subprocess.Popen([a.program, '-c', os.path.join(work, 'settings.ini'), '--random-seed=1', '-d0',
+        *(['-x', '0'] if place else []), 'neverhood'], env=env, cwd=work, stdout=open(os.path.join(work, 'log.txt'), 'w'), stderr=subprocess.STDOUT)
     return process, shots, end
 
 

@@ -360,8 +360,8 @@ def room_pieces(game, colors):
             behind = first
 
 
-def upscale(work, args, model, keys):
-    todo = [k for k in keys if not os.path.exists(f'{work}/up/{k}.png')]
+def upscale(work, args, model, keys, kind='png'):
+    todo = [k for k in keys if not os.path.exists(f'{work}/up/{k}.{kind}')]
     batch, result = f'{work}/batch', f'{work}/batch-out'
     # In batches, the upscaler slows down badly when it runs out of video memory
     for i in range(0, len(todo), 400):
@@ -371,10 +371,10 @@ def upscale(work, args, model, keys):
         for k in todo[i:i + 400]:
             shutil.copy(f'{work}/in/{k}.png', batch)
         subprocess.run([args.upscaler, '-i', batch, '-o', result, '-n', model, '-m', args.models,
-                        '-s', str(SCALE), '-t', '1024', '-j', '1:1:4'], check=True, stderr=subprocess.DEVNULL)
+                        '-s', str(SCALE), '-t', '1024', '-j', '1:1:4', '-f', kind], check=True, stderr=subprocess.DEVNULL)
         if len(os.listdir(result)) < len(todo[i:i + 400]):
             sys.exit('The upscaler failed, does this computer have a graphics card with Vulkan?')
-        for path in glob.glob(f'{result}/*.png'):
+        for path in glob.glob(f'{result}/*.{kind}'):
             shutil.move(path, f'{work}/up/{os.path.basename(path)}')
         print(f'Upscaled {min(i + 400, len(todo))} of {len(todo)}', flush=True)
     for folder in (batch, result):

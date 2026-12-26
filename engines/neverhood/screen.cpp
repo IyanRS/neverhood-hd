@@ -27,7 +27,7 @@ namespace Neverhood {
 
 Screen::Screen(NeverhoodEngine *vm)
 	: _vm(vm), _paletteData(nullptr), _paletteChanged(false), _redrawAll(false), _smackerDecoder(nullptr),
-	_yOffset(0), _fullRefresh(false), _frameDelay(0), _savedSmackerDecoder(nullptr),
+	_yOffset(0), _fullRefresh(false), _doubleSurface(nullptr), _doubleX(0), _doubleY(0), _frameDelay(0), _savedSmackerDecoder(nullptr),
 	_savedFrameDelay(0), _savedYOffset(0) {
 
 	_ticks = _vm->_system->getMillis();
@@ -55,10 +55,14 @@ void Screen::update() {
 
 	if (_fullRefresh) {
 		// NOTE When playing a fullscreen/doubled Smacker video usually a full screen refresh is needed
-		if (isHdScreen())
+		if (isHdScreen()) {
 			_hdArt.expand(*_backScreen);
+			if (_doubleSurface && _hdArt.isEnabled())
+				_hdArt.drawDoubleVideo(*_doubleSurface, _doubleX, _doubleY, *_backScreen);
+		}
 		copyToScreen(Common::Rect(640, 480));
 		_fullRefresh = false;
+		_doubleSurface = nullptr;
 		return;
 	}
 
@@ -214,6 +218,7 @@ void Screen::updatePalette() {
 void Screen::clear() {
 	memset(_backScreen->getPixels(), 0, _backScreen->pitch * _backScreen->h);
 	_fullRefresh = true;
+	_doubleSurface = nullptr;
 	clearRenderQueue();
 }
 
@@ -310,6 +315,9 @@ void Screen::drawDoubleSurface2(const Graphics::Surface *surface, NDrawRect &dra
 	}
 
 	_fullRefresh = true; // See Screen::update
+	_doubleSurface = surface;
+	_doubleX = drawRect.x;
+	_doubleY = drawRect.y;
 
 }
 

@@ -74,12 +74,13 @@ model gets 10 neighbors, aligned and drawn into a 4x finer grid, with a map of h
 - Never combine across a cut. Stop where more than 20% of the lit picture can't be explained by motion (`cuts.py`).
 - `m2`: 35.28 dB instead of 34.60 for single frames with a filter against flicker. On 12 real walks 55% less flicker and 11%
   more fine detail than single frames, without visible ghosting.
+- `m3`: trained for 90 minutes on top of the newer room model (`d6`). 34.85 dB instead of 34.69 for `m2` on another set
+  of clips, but no visible difference on real walks. More training doesn't seem to help.
+- `../tools/tracking.py` replaces `track.py`: about 0.1 to 0.2 s per frame on one core instead of several seconds, and the result
+  looks the same. `../tools/video.py` uses it for the filter against flicker and upscales whole videos, about 55 ms per frame.
 
 Next steps:
-1. Train it again on top of the current room model, with noise, characters and 3D rooms: `seq3.py`, `mtrain3.py`. First make the
-   large walls with `walls.py 400 6`. Planned for 90 minutes. It was started and stopped after a few minutes, so there's no result.
-2. A short comparison with an 8x grid.
-3. A fast program for players. Tracking takes about 0.25 s for each pair of frames in Python, and there are 10 pairs per frame.
+1. A fast program for players which runs the model that combines frames. It needs the tracking of 5 frames in each direction.
 
 ## Other ideas
 
