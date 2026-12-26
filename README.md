@@ -5,8 +5,8 @@ An unofficial fan experiment: *The Neverhood* (1996) with high resolution art, b
 This is a fork of [ScummVM](https://www.scummvm.org/). For ScummVM itself, see
 [its own README](https://github.com/scummvm/scummvm#readme).
 
-**Status: early prototype.** The first room, all of Klaymen's main animations, and the videos can be shown in HD, such as
-the walks seen through his eyes and the cutscenes. Every other room shows the original art.
+**Status: early prototype.** The whole game can be shown in HD: rooms, characters, videos and pages with text. The first room
+and Klaymen's main animations got the most care, the rest is a rough version.
 
 **You need your own copy of the game.** This repository contains no game files, no art made from them and no
 screenshots. The HD art is generated on your computer, from your copy. Please don't share the generated art.
@@ -20,6 +20,7 @@ true color picture is drawn from the same render queue:
 - Fades and palette changes are applied as the difference between the current palette and the one the art was made with.
 - Videos keep playing in the background in their original form, for the pace and the sound. The HD pictures come from an
   MJPEG file with the same frames, and are drawn on top.
+- When the game writes text on a page, HD letters are copied onto the HD page in the same places.
 - The game logic is unchanged.
 
 The main code is in [`engines/neverhood/hdart.cpp`](engines/neverhood/hdart.cpp),
@@ -46,7 +47,11 @@ pip install -r neverhood-hd/tools/requirements.txt
 python neverhood-hd/tools/bake.py --game "D:/Neverhood" --upscaler realesrgan-ncnn-vulkan.exe
 ```
 
-`--game` is the folder with the `.blb` files. This creates about 1,850 images and takes 2 to 4 minutes on an RTX 3060 Ti.
+`--game` is the folder with the `.blb` files. This creates the first room and Klaymen's main animations, about 1,850 images, and
+takes about 6 minutes on an RTX 3060 Ti.
+
+For the rough version of the rest of the game, add `--everything`. This creates about 7,300 images and takes about 12 minutes.
+Which colors belong to a picture, and which room is behind it, is found out from the engine's code and the pictures themselves.
 
 The videos are separate, and optional:
 
@@ -54,7 +59,7 @@ The videos are separate, and optional:
 python neverhood-hd/tools/video.py --game "D:/Neverhood" --upscaler realesrgan-ncnn-vulkan.exe
 ```
 
-All 537 videos take 40 to 60 minutes on an RTX 3060 Ti, and about 6 GB. You can stop at any time, finished videos are
+All 538 videos take 40 to 60 minutes on an RTX 3060 Ti, and about 6 GB. You can stop at any time, finished videos are
 kept. Videos which aren't upscaled yet are shown in their original form. To upscale only some of them, add their hashes.
 
 The model, `neverhood-x4`, is a small one which was trained to undo the reduction to 256 colors. See
@@ -69,6 +74,10 @@ The tool also repairs a few things:
 - **Parts of him which stand still** only differ by noise, which the upscaler turned into flicker. Where neighboring pictures
   show the same, they're averaged, and the soft change of light between them is added back. Slow movements such as his
   breathing aren't averaged away. When he blinks, only his eyes and the light change.
+- **Parts of him which move** are followed from picture to picture, and their fine detail is averaged too. Fast movements
+  can't be followed and stay as they are.
+- **Letters** which are pressed into clay are upscaled with clay behind them, and fade out into the page.
+- **TV static** in the videos is only enlarged. There are no shapes in it, and the upscaler would make some up.
 - **His shadow** is painted into every frame as flat pixels of a single color. It's rebuilt with soft edges, sharper and
   darker near his feet.
 
@@ -87,8 +96,11 @@ neverhood-hd\play.cmd "D:\Neverhood"
 ## Known problems
 
 - Some surfaces are still a little soft, and there's a fine dotted grain on the first room's blue window frame
-- Stationary parts of Klaymen can shimmer slightly while he moves
-- Only the first room has been tested
+- Klaymen can shimmer slightly in fast movements
+- Characters other than Klaymen aren't averaged between pictures, so they may shimmer
+- Outside of the first room there may be seams around doors, buttons and moving objects, and some walls have stronger creases
+  than the original
+- Only the English version has been tested. The HD art has to be made from the same version that is played
 
 ## Support my work
 

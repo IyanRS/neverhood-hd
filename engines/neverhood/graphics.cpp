@@ -69,9 +69,9 @@ void BaseSurface::clear() {
 	++_version;
 }
 
-void BaseSurface::bindHdArt(uint32 fileHash, uint frameIndex, bool flipX, bool flipY) {
+void BaseSurface::bindHdArt(uint32 fileHash, uint frameIndex, bool flipX, bool flipY, bool hideShadow) {
 	if (_vm->_screen->isHdScreen())
-		_vm->_screen->getHdArt().bind(_surface, fileHash, frameIndex, flipX, flipY);
+		_vm->_screen->getHdArt().bind(_surface, fileHash, frameIndex, flipX, flipY, hideShadow);
 }
 
 void BaseSurface::drawSpriteResource(SpriteResource &spriteResource) {
@@ -109,8 +109,9 @@ void BaseSurface::drawAnimResource(AnimResource &animResource, uint frameIndex, 
 		clear();
 		if (frameIndex < animResource.getFrameCount()) {
 			animResource.draw(frameIndex, _surface, flipX, flipY);
-			if (!animResource.hasRepl())
-				bindHdArt(animResource.getFileHash(), frameIndex, flipX, flipY);
+			// The game only replaces colors to hide shadows
+			if (!animResource.hasRepl() || animResource.isShadowHidden())
+				bindHdArt(animResource.getFileHash(), frameIndex, flipX, flipY, animResource.isShadowHidden());
 			++_version;
 		}
 	}
@@ -124,8 +125,6 @@ void BaseSurface::drawMouseCursorResource(MouseCursorResource &mouseCursorResour
 }
 
 void BaseSurface::copyFrom(Graphics::Surface *sourceSurface, int16 x, int16 y, NDrawRect &sourceRect) {
-	_vm->_screen->getHdArt().unbind(_surface);
-
 	// Copy a rectangle from sourceSurface, 0 is the transparent color
 	// Clipping is performed against the right/bottom border since x, y will always be >= 0
 
@@ -134,6 +133,10 @@ void BaseSurface::copyFrom(Graphics::Surface *sourceSurface, int16 x, int16 y, N
 
 	if (y + sourceRect.height > _surface->h)
 		sourceRect.height = _surface->h - y - 1;
+
+	if (_vm->_screen->isHdScreen())
+		_vm->_screen->getHdArt().copyRect(*_surface, *sourceSurface, x, y, Common::Rect(sourceRect.x, sourceRect.y,
+			sourceRect.x + sourceRect.width, sourceRect.y + sourceRect.height));
 
 	byte *source = (byte*)sourceSurface->getBasePtr(sourceRect.x, sourceRect.y);
 	byte *dest = (byte*)_surface->getBasePtr(x, y);

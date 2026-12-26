@@ -1,0 +1,3 @@
+0 start 0x03294419 4 0
+4000 shot let.bmp
+4300 quit

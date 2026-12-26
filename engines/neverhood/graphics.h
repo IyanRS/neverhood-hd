@@ -107,7 +107,7 @@ public:
 	Graphics::Surface *getSurface() { return _surface; }
 	const Common::String getName() const { return _name; }
 protected:
-	void bindHdArt(uint32 fileHash, uint frameIndex, bool flipX, bool flipY);
+	void bindHdArt(uint32 fileHash, uint frameIndex, bool flipX, bool flipY, bool hideShadow = false);
 	NeverhoodEngine *_vm;
 	int _priority;
 	bool _visible;

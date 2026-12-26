@@ -3,7 +3,7 @@
     python video.py --game "D:/Neverhood" --upscaler realesrgan-ncnn-vulkan.exe 04088A09 0008C000
 
 Every frame is averaged with the frames around it first, where they show the same thing. Without names, all videos are
-upscaled. The results are MJPEG videos without sound, in the folder videos of the HD art. The game finds them there.
+upscaled. Pictures of nothing but TV static are only enlarged. The results are MJPEG videos without sound, in the folder videos of the HD art. The game finds them there.
 """
 import argparse
 import functools
@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 
 import blb
-from bake import ROOT, upscale
+from bake import ROOT, SCALE, upscale
 from tracking import Tracker, sample
 
 VIDEO = 10          # resource type
@@ -36,6 +36,14 @@ def read_video(path):
         if not ok:
             return frames, rate
         frames.append(frame)
+
+
+def is_static(frame):
+    """Tells if the whole picture is TV static: neighbors have nothing in common, but the contrast is high"""
+    light = frame.astype(np.float32).mean(2)
+    light -= light.mean()
+    spread = (light ** 2).mean()
+    return bool(spread > 60 ** 2 and abs((light[:, 1:] * light[:, :-1]).mean()) < 0.2 * spread)
 
 
 def find_cuts(frames):
@@ -106,10 +114,13 @@ def prepare(work, filtered, piece):
     frames = read_video(f'{work}/{name}.smk')[0]
     first = max(0, start - MARGIN)
     frames = frames[first:end + MARGIN]
-    if filtered and len(frames) > 1:
-        frames = steady(frames, start - first, end - first)
-    else:
-        frames = frames[start - first:end - first]
+    wanted = [k for k in range(start - first, min(end - first, len(frames))) if not is_static(frames[k])]
+    if filtered and len(frames) > 1 and wanted:
+        others = [k for k, frame in enumerate(frames) if not is_static(frame)]
+        averaged = steady([frames[k] for k in others], others.index(wanted[0]), others.index(wanted[-1]) + 1)
+        for k, frame in zip(wanted, averaged):
+            frames[k] = frame
+    frames = frames[start - first:end - first]
     for k, frame in enumerate(frames, start):
         cv2.imwrite(f'{work}/in/{name}_{k:04d}.png', frame, [cv2.IMWRITE_PNG_COMPRESSION, 1])
 
@@ -147,7 +158,12 @@ def pack(work, out, quality, video):
     def pictures():
         for k in range(count):
             path = f'{work}/up/{name}_{k:04d}.jpg'
-            yield cv2.imencode('.jpg', cv2.imread(path), [cv2.IMWRITE_JPEG_QUALITY, quality])[1].tobytes()
+            frame = cv2.imread(f'{work}/in/{name}_{k:04d}.png')
+            if is_static(frame):  # There are no shapes in it, and the upscaler would make some up
+                frame = frame.repeat(SCALE, 0).repeat(SCALE, 1)
+            else:
+                frame = cv2.imread(path)
+            yield cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, quality])[1].tobytes()
             os.remove(path)
             os.remove(f'{work}/in/{name}_{k:04d}.png')
 

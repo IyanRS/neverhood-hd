@@ -4,12 +4,16 @@
 
 Finished images are cached in the work folder, so after changing how images are
 prepared or packed only what changed is upscaled again.
+
+--everything adds a rough version of the rest of the game. Which colors and which
+room its pictures belong to is found automatically there, so expect mistakes.
 """
 import argparse
 import functools
 import glob
 import gzip
 import hashlib
+import itertools
 import os
 import re
 import shutil
@@ -23,6 +27,8 @@ import numpy as np
 from scipy.ndimage import distance_transform_edt
 
 import blb
+import rooms
+import tracking
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENGINE = os.path.join(os.path.dirname(ROOT), 'engines', 'neverhood')
@@ -42,6 +48,11 @@ PIECES = [
     (0x89C03848, None, None, False),
     (0x2080A3A8, None, None, False),
 ]
+TEXT, TEXT_TOP = 0x0CA04202, 250  # The copyright screen has tiny letters from this row on, the upscaler makes them unreadable
+# Letters which are pressed into clay, the game writes with them. The page they are for, and an even part of it (left, top,
+# right, bottom), because the upscaler has to see the clay around them.
+LETTERS = {0x283CE401: (0x2800E011, 200, 40, 440, 400), 0xC6604282: (0x8870A546, 200, 40, 440, 400), 0x0800090C: (0x08100289, 0, 0, 640, 480)}
+LETTER_FADE = 1.25  # How wide the clay around the letters fades out, in pixels
 # Not used as the background of other pieces, because they disappear: the window opens, the button is only shown when pressed
 TEMPORARY = [0xC68C2299, 0x15288120]
 # He stands still in these, only his eyes move. The frames also differ by noise, and the upscaler makes small changes of his
@@ -52,6 +63,11 @@ STILL = [[0x5420E254, 0x5900C41E], [0x582EC138, 0x5C24C018], [0x90D0D1D0]]
 LIGHT, LIGHT_LIMIT, LIGHT_BLUR = 3, 0.9, 2.5
 REACH = 12  # Frames before and after which are averaged where he stands still
 STILL_WEIGHT = 8  # How much more the frames in which he only stands count there
+MOVE_REACH = 3  # Frames before and after which are averaged where he moves
+BACKGROUND = np.float32([86, 78, 70])  # Something unlike him, for following his movement
+CORNER, CORNER_REACH = 0.12, 1.5  # How far off a smooth line a corner of his outline is, and how large, in pixels
+CORNER_BLUR, CORNER_BOOST = 0.9, 3  # How round corners are, and how much of them is brought back
+LIP_BLUR, LIP_BOOST = 0.7, 3  # The same for his lips
 SHADOW = 64  # Klaymen uses the colors 1-63 in every room, 64 is his shadow
 FRINGE_COLORS = [28, 29, 30, 32, 33, 34, 35, 36, 38, 39, 40]
 SHADOW_BROWN = 1  # How much of the green is taken out of the shadows on him, 0 to 1
@@ -271,12 +287,12 @@ def add_light(image, change):
     return image * (1 + (change / np.maximum(cv2.GaussianBlur(brightness(image), (0, 0), 4), 24))[..., None])
 
 
-def prepare(work, colors, item):
+def prepare(work, item):
     """Writes the upscaler's inputs and returns their names, which depend on the content. The second one is what stands still."""
-    kind = item['kind']
-    if kind == 'piece':
+    kind, colors = item['kind'], item['colors']
+    if kind in ('piece', 'letters'):
         images = [item['context']]
-    elif kind == 'room':
+    elif kind in ('room', 'text'):
         images = [np.ascontiguousarray(np.pad(colors[item['pixels']][..., ::-1], ((PAD, PAD), (PAD, PAD), (0, 0)), 'edge'))]
     elif item['still']:
         average, image, _ = hold_still(item, colors)
@@ -397,11 +413,12 @@ def draw_lines(mask):
     return cv2.resize(canvas, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA).astype(np.float32) / 255
 
 
-def smooth_outline(mask):
+def smooth_outline(mask, lips=None):
     """Turns the pixel steps of Klaymen's outline into smooth lines.
 
     Rounding them off isn't enough where an edge is almost level or upright, long steps become waves there. Such edges are
-    pulled tight, by at most about half a pixel. Corners, fingers and other small parts are only rounded off."""
+    pulled tight, by at most about half a pixel. Fingers and other small parts are only rounded off,
+    and corners less than that, such as at the flat top of his head."""
     lines = draw_lines(mask)
     mask = mask & ~find_lines(mask)
     thin = np.pad(thin_parts(mask, 7), SCALE * PAD)
@@ -415,11 +432,25 @@ def smooth_outline(mask):
         bent = cv2.dilate((bent * edge).astype(np.float32), around)
         nearest = distance_transform_edt(~edge, return_indices=True)[1]
         bent = np.maximum(cv2.GaussianBlur(bent[nearest[0], nearest[1]], (0, 0), SCALE), thin)
+        # Pulled tight, a corner is cut off. The steps of an edge are on both sides of the line, but a corner is on one side.
+        straight, stepped = edge_distance(line), edge_distance(rounded)
+        near = np.float32(np.abs(straight) < SCALE)
+        one_side = cv2.GaussianBlur((stepped - straight).clip(-SCALE, SCALE) * near, (0, 0), CORNER_REACH * SCALE)
+        one_side = np.abs(one_side) / np.maximum(cv2.GaussianBlur(near, (0, 0), CORNER_REACH * SCALE), 0.02) / SCALE
+        corner = cv2.GaussianBlur(np.clip((one_side - CORNER) / CORNER, 0, 1), (0, 0), SCALE)
+        bent = np.maximum(bent, corner)
+        pointed = edge_distance(np.pad(enlarge_mask(mask, CORNER_BLUR, corners=CORNER_BOOST), SCALE * PAD))
+        stepped += (pointed - stepped) * np.clip(corner * 1.5, 0, 1)
         # Mixing the masks would leave something half transparent between the two lines
-        distance = edge_distance(line) * (1 - bent) + edge_distance(rounded) * bent
+        distance = straight * (1 - bent) + stepped * bent
         rounded = np.clip(distance * 0.4 + 0.5, 0, 1) * (1 - thin) + rounded * thin
     border = SCALE * PAD
-    return np.maximum(rounded[border:-border, border:-border], lines)
+    rounded = rounded[border:-border, border:-border]
+    if lips is not None and lips.any():
+        # The corners of his mouth are pointy, and only a few pixels wide
+        near = np.clip(enlarge(cv2.dilate(lips.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(np.float32), 0.7, 'constant') * 1.5, 0, 1)
+        rounded += (enlarge_mask(mask, LIP_BLUR, corners=LIP_BOOST) - rounded) * near
+    return np.maximum(rounded, lines)
 
 
 def enlarge(image, blur=0.0, mode='edge'):
@@ -471,14 +502,18 @@ def soft_shadow(pixels):
     return np.clip(alpha, 0, 1)[border:-border, border:-border]
 
 
-def pack(work, out, colors, item):
+def pack(work, out, item):
     pixels, kind = item['still'][0] if item['still'] else item['pixels'], item['kind']
+    colors = item['colors']
     border = SCALE * PAD
     image = cv2.imread(f"{work}/up/{item['inputs'][0]}.png")[border:-border, border:-border].astype(np.float32)
     height, width = pixels.shape
-    if kind == 'room':
+    if kind in ('room', 'text'):
         alpha = np.ones(image.shape[:2], np.float32)
-    elif kind == 'piece':
+        if kind == 'text':
+            smooth = cv2.resize(colors[pixels][..., ::-1], None, fx=SCALE, fy=SCALE, interpolation=cv2.INTER_CUBIC)
+            image[TEXT_TOP * SCALE:] = smooth[TEXT_TOP * SCALE:]
+    elif kind in ('piece', 'object'):
         # Pieces may be cut off by their bounding box, don't fade them out there
         small = small_parts(pixels > 0)
         alpha = straighten_outline(pixels > 0, small)
@@ -491,6 +526,10 @@ def pack(work, out, colors, item):
             image = np.where(inside[..., None], image, smooth * (1 - small[..., None]) + image * small[..., None])
     elif kind == 'cursor':
         alpha = enlarge_mask(pixels > 0, 0.7)
+    elif kind == 'letters':
+        # The clay around a letter is never quite the color of the page, so it fades out within the last pixels
+        inside = distance_transform_edt(np.pad((pixels > 0).repeat(SCALE, 0).repeat(SCALE, 1), 1, 'edge'))[1:-1, 1:-1]
+        alpha = cv2.GaussianBlur(np.clip(inside / (SCALE * LETTER_FADE), 0, 1).astype(np.float32), (0, 0), 2)
     else:
         def finished(name):
             upscaled = cv2.imread(f'{work}/up/{name}.png')[border:-border, border:-border].astype(np.float32)
@@ -502,7 +541,7 @@ def pack(work, out, colors, item):
             still = finished(item['inputs'][1])
             image = still + (image - still) * np.clip(enlarge(moved), 0, 1)[..., None]
             image = np.clip(add_light(image, enlarge(light_change(item, colors, moved))), 0, 255)
-        a = smooth_outline(body(pixels, keep_corners=True))
+        a = smooth_outline(body(pixels, keep_corners=True), find_lips(pixels, colors))
         s = soft_shadow(pixels) * (1 - a)
         alpha = a + s
         shadow_color = colors[SHADOW][::-1].astype(np.float32)
@@ -633,6 +672,161 @@ class Steady:
         return bgra
 
 
+def between(values, low, high):
+    return np.clip((values - low) / (high - low), 0, 1)
+
+
+def ellipse(size):
+    return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
+
+
+def largest(change):
+    """Returns the largest change of the three colors. Much faster than NumPy's max."""
+    blue, green, red = cv2.split(cv2.absdiff(change, 0.0))
+    return cv2.max(cv2.max(blue, green), red)
+
+
+def find_lips(pixels, colors):
+    """Returns the mask of his lips, which are a brighter red than his shirt"""
+    image = colors[pixels].astype(int)
+    red = (pixels > 0) & (image[..., 0] - image[..., 1] > 85)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(red.astype(np.uint8))
+    return (stats[:, cv2.CC_STAT_AREA] >= 12)[labels] & red
+
+
+def find_eyes(image):
+    """Finds small dark spots with light skin around them, with some space around them. For pictures of half the size."""
+    light = cv2.GaussianBlur(brightness(image), (0, 0), 0.7)
+    around = cv2.morphologyEx(light, cv2.MORPH_CLOSE, ellipse(17))
+    red = cv2.dilate((image[..., 2] - image[..., 1] > 70).astype(np.uint8), np.ones((3, 3), np.uint8))
+    spots = ((around - light > 30) & (around > 95) & (red == 0)).astype(np.uint8)
+    return cv2.dilate(cv2.morphologyEx(spots, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)), ellipse(15)).astype(np.float32)
+
+
+class Moving:
+    """Follows the parts of an animation which move, and averages their fine detail. The upscaler draws it differently every time.
+
+    Light, shading and outline stay those of each picture. Fast movements can't be followed, those stay as they are.
+    The movement is measured at half the size of the finished pictures."""
+
+    def __init__(self, colors, frames, pictures):
+        """frames: (pixels, x, y, ...), pictures: the finished pictures"""
+        self.palette, self.frames, self.pictures = colors, frames, pictures
+        self.left, self.top = min(f[1] for f in frames) - PAD, min(f[2] for f in frames) - PAD
+        size = (max(f[2] + f[0].shape[0] for f in frames) + PAD - self.top, max(f[1] + f[0].shape[1] for f in frames) + PAD - self.left)
+        self.y, self.x = np.mgrid[0:size[0] * 2, 0:size[1] * 2].astype(np.float32)
+        self.colors, self.traces, images = {}, {}, []
+        for (pixels, x, y, *_), picture in zip(frames, pictures):
+            x, y = x - self.left, y - self.top
+            alpha = picture[..., 3:].astype(np.float32) / 255
+            image = cv2.resize(picture[..., :3] * alpha + BACKGROUND * (1 - alpha), None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+            images.append(np.full((*self.x.shape, 3), BACKGROUND.astype(np.uint8)))
+            images[-1][y * 2:y * 2 + image.shape[0], x * 2:x * 2 + image.shape[1]] = image.round()
+        self.tracker = tracking.Tracker(images)
+
+    def original(self, frame):
+        """Returns the original's colors and where he is, a bit blurred"""
+        if frame not in self.colors:
+            pixels, x, y, *_ = self.frames[frame]
+            x, y = x - self.left, y - self.top
+            whole = np.zeros((self.x.shape[0] // 2, self.x.shape[1] // 2), np.uint8)
+            whole[y:y + pixels.shape[0], x:x + pixels.shape[1]] = pixels
+            solid = body(whole).astype(np.float32)
+            weight = cv2.GaussianBlur(solid, (0, 0), 1.2)
+            color = self.palette[whole][..., ::-1].astype(np.float32) * solid[..., None]
+            color = cv2.GaussianBlur(color, (0, 0), 1.2) / np.maximum(weight, 0.1)[..., None]
+            self.colors[frame] = cv2.resize(np.dstack([color, weight]), None, fx=2, fy=2, interpolation=cv2.INTER_LINEAR)
+        return self.colors[frame]
+
+    def pull(self, frame, x, y, image, method):
+        """Returns another frame's picture with everything moved to where it is in this one. x, y: in the finished size"""
+        left, top = (self.frames[frame][1] - self.left) * SCALE, (self.frames[frame][2] - self.top) * SCALE
+        return cv2.remap(image, x - left, y - top, method, borderMode=cv2.BORDER_CONSTANT)
+
+    def trace(self, a, b):
+        """Returns where every pixel of frame a is in frame b, and how far that can be trusted, 0 to 1"""
+        if (a, b) not in self.traces:
+            x, y, back_x, back_y = (n.astype(np.float32) for n in self.tracker.step(a, b))
+            there, here = cv2.remap(self.original(b), x, y, cv2.INTER_LINEAR), self.original(a)
+            both = np.minimum(here[..., 3], there[..., 3])
+            change = (here[..., :3] - there[..., :3]) * both[..., None]
+            light = cv2.GaussianBlur(change, (0, 0), 6) / np.maximum(cv2.GaussianBlur(both, (0, 0), 6), 0.05)[..., None]
+            detail = largest(change - light * both[..., None])
+            solid = self.pull(b, x * 2 + 0.5, y * 2 + 0.5, (self.pictures[b][..., 3] > 250).astype(np.float32), cv2.INTER_LINEAR)
+            wrong = np.maximum.reduce([
+                between(cv2.GaussianBlur(detail, (0, 0), 1), 7.7, 14), between(largest(light), 21, 35),
+                between(self.tracker.way_back(x, y, back_x, back_y), 0.5, 1),
+                between(np.abs(here[..., 3] - there[..., 3]), 0.15, 0.3), 1 - between(solid, 0.9, 1)]).astype(np.float32)
+            wrong = cv2.GaussianBlur(cv2.dilate(wrong, np.ones((3, 3), np.uint8)), (0, 0), 1.2)
+            self.traces[a, b] = x, y, np.clip(1 - wrong * 1.1, 0, 1)
+        return self.traces[a, b]
+
+    def average(self, frame):
+        """Returns the finished picture of a frame"""
+        pixels, x, y, *_ = self.frames[frame]
+        picture = self.pictures[frame]
+        own = picture[..., :3].astype(np.float32)
+        height, width = picture.shape[:2]
+        top, left = (y - self.top) * 2, (x - self.left) * 2
+
+        def part(values):  # The part of this frame
+            return values[top:top + height // 2, left:left + width // 2]
+
+        def enlarged(values):
+            values = values[top - 2:top + height // 2 + 2, left - 2:left + width // 2 + 2]
+            return cv2.resize(values, None, fx=2, fy=2, interpolation=cv2.INTER_LINEAR)[4:-4, 4:-4]
+
+        def half(values):
+            return cv2.resize(values, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+
+        def double(values):
+            return cv2.resize(values, None, fx=2, fy=2, interpolation=cv2.INTER_LINEAR)
+
+        total, weights, eyes = np.zeros_like(own), np.ones(own.shape[:2], np.float32), None
+        for step in (-1, 1):
+            trust = part(np.ones_like(self.x)) * half((picture[..., 3] > 0).astype(np.float32))
+            for other in range(frame + step, frame + step * (MOVE_REACH + 1), step):
+                if not 0 <= other < len(self.frames):
+                    break
+                to_x, to_y, trusted = self.trace(frame, other)
+                trust = np.minimum(trust, part(trusted))
+                if trust.max() < 0.05:
+                    break
+                pulled = self.pull(other, enlarged(to_x) * 2 + 0.5, enlarged(to_y) * 2 + 0.5, self.pictures[other][..., :3], cv2.INTER_CUBIC)
+                change = pulled.astype(np.float32) - own
+                light = cv2.GaussianBlur(half(change) * trust[..., None], (0, 0), 4)
+                change -= double(light / np.maximum(cv2.GaussianBlur(trust, (0, 0), 4), 0.02)[..., None])
+                # Eyes which close aren't a movement, and nothing may be mixed with what was behind it
+                if eyes is None:
+                    eyes = find_eyes(half(own))
+                strong = cv2.GaussianBlur(half(largest(change)) * np.minimum(1, trust * 2), (0, 0), 1)
+                near_eyes = np.maximum(eyes, find_eyes(half(np.clip(own + change, 0, 255))))
+                different = np.maximum(cv2.dilate(between(strong, 11, 17.6) * near_eyes, ellipse(17)),
+                                       cv2.dilate(between(strong, 22, 35.2), ellipse(9)))
+                weight = double(trust * (1 - np.clip(cv2.GaussianBlur(different, (0, 0), 1.5) * 1.2, 0, 1)))
+                total += change * weight[..., None]
+                weights += weight
+        self.tracker.forget(frame - MOVE_REACH)
+        for key in [key for key in self.traces if min(key) < frame - MOVE_REACH]:
+            del self.traces[key]
+        self.colors.pop(frame - MOVE_REACH, None)
+        if eyes is None:
+            return picture
+        image = np.clip(own + total / weights[..., None], 0, 255).round().astype(np.uint8)
+        image[picture[..., 3] == 0] = 0
+        return np.dstack([image, picture[..., 3]])
+
+
+def follow_movement(colors, frames, pictures, length=24):
+    """Averages an animation along its movement, in stretches which overlap. He walks far in some, that would need a lot of memory."""
+    result = []
+    for start in range(0, len(frames), length):
+        first, last = max(0, start - MOVE_REACH), start + length + MOVE_REACH
+        moving = Moving(colors, frames[first:last], pictures[first:last])
+        result += [moving.average(i - first) for i in range(start, min(start + length, len(frames)))]
+    return result
+
+
 def finish_animation(work, out, colors, standing, animation):
     """Writes the finished pictures of one of Klaymen's animations and returns their names.
 
@@ -656,6 +850,7 @@ def finish_animation(work, out, colors, standing, animation):
         parts = [steady.still_part(i - 1, i) for i in range(1, len(animation))]
         loop = not before and not after and steady.still_part(len(animation) - 1, 0) >= np.median(parts)
         pictures = [steady.average(len(before) + i, loop, read) for i in range(len(animation))]
+        pictures = follow_movement(colors, animation, pictures)
     names = []
     for picture in pictures:
         names.append(hashlib.md5(picture.tobytes() + repr(picture.shape).encode()).hexdigest()[:16])
@@ -691,6 +886,33 @@ def room_pieces(game, colors):
             behind = first
 
 
+def place_piece(room, pixels, left, top, colors):
+    """Returns the piece in its place in the room, with a border"""
+    height, width = pixels.shape
+    area = np.pad(room, PAD, 'edge')[top:top + height + 2 * PAD, left:left + width + 2 * PAD].copy()
+    inside = area[PAD:PAD + height, PAD:PAD + width]
+    inside[pixels > 0] = pixels[pixels > 0]
+    return np.ascontiguousarray(colors[area][..., ::-1])
+
+
+def place_letters(page, pixels, colors, left, top, right, bottom):
+    """Returns the letters on the even part of their page, which is mirrored until it's large enough"""
+    height, width = pixels.shape
+    part = page[top:bottom, left:right]
+    part = np.pad(part, ((0, max(0, height - part.shape[0])), (0, max(0, width - part.shape[1]))), 'symmetric')
+    return place_piece(part[:height, :width], pixels, 0, 0, colors)
+
+
+@functools.lru_cache(None)
+def cursors():
+    """Collects the mouse cursors from the engine's code"""
+    found = set()
+    for path in glob.glob(f'{ENGINE}/**/*.cpp', recursive=True):
+        with open(path, errors='replace') as f:
+            found |= {int(h, 16) for h in re.findall(r'insert\w*Mouse\((0x[0-9A-Fa-f]+)', f.read())}
+    return found
+
+
 def upscale(work, args, model, keys, kind='png'):
     todo = [k for k in keys if not os.path.exists(f'{work}/up/{k}.{kind}')]
     batch, result = f'{work}/batch', f'{work}/batch-out'
@@ -720,6 +942,7 @@ def main():
     parser.add_argument('--model', default='neverhood-x4')
     parser.add_argument('--work', default=os.path.join(ROOT, 'work'))
     parser.add_argument('--out', default=os.path.join(ROOT, 'hd'))
+    parser.add_argument('--everything', action='store_true', help='also create a rough version of the rest of the game')
     args = parser.parse_args()
     args.upscaler, args.models, work, out = map(os.path.abspath, (args.upscaler, args.models, args.work, args.out))
     for folder in (f'{work}/in', f'{work}/up', f'{work}/klaymen', out):
@@ -735,18 +958,27 @@ def main():
     for model in {args.model, characters}:
         with open(os.path.join(args.models, model + '.bin'), 'rb') as f:
             contents[model] = hashlib.md5(f.read()).hexdigest()  # Part of the cache key, a retrained model may have the same name
-    items, index = {}, []
+    items, index, palettes = {}, [], [colors.tobytes()]
 
-    def add(file_hash, frame, pixels, kind, context=None, still=()):
+    def add_line(file_hash, frame, name, own=colors):
+        """The number of the palette is only needed if it isn't the first room's"""
+        if own.tobytes() not in palettes:
+            palettes.append(own.tobytes())
+        number = palettes.index(own.tobytes())
+        index.append(f'{file_hash:08X} {frame} {name}' + (f' {number}' if number else ''))
+
+    def add(file_hash, frame, pixels, kind, context=None, still=(), own=colors):
         content = pixels.tobytes() + repr((pixels.shape, kind)).encode()
         if context is not None:
             content += context.tobytes()
         content += b''.join(p.tobytes() for p in still)
+        if own.tobytes() != palettes[0]:
+            content += own.tobytes()
         name = hashlib.md5(content).hexdigest()[:16]
         model = characters if kind == 'klaymen' else args.model
-        items.setdefault(name, dict(name=name, pixels=pixels, kind=kind, context=context, still=still, upscaler=model, model=contents[model]))
+        items.setdefault(name, dict(name=name, pixels=pixels, colors=own, kind=kind, context=context, still=still, upscaler=model, model=contents[model]))
         if kind != 'klaymen':
-            index.append(f'{file_hash:08X} {frame} {name}')
+            add_line(file_hash, frame, name, own)
         return name
 
     add(ROOM, 0, blb.bitmap(game.load(ROOM)[1])[0], 'room')
@@ -765,19 +997,49 @@ def main():
                                      for frame, (pixels, (x, y)) in enumerate(frames)]
     standing = [[(*frame[:4], STILL_WEIGHT) for frame in animations[group[0]]] for group in STILL if group[0] in animations]
 
+    own_colors = {}
+    if args.everything:
+        done = {int(line.split()[0], 16) for line in index} | animations.keys()
+        with ProcessPoolExecutor(5, initializer=rooms.share, initargs=(args.game, ENGINE)) as pool:
+            files = [h for h, (_, entry) in game.entries.items() if entry[0] in (rooms.BITMAP, rooms.ANIMATION) and entry[1] != blb.ALIAS]
+            for names, frame, pixels, own, kind, room, position in itertools.chain(*pool.map(rooms.look_at, files, chunksize=8)):
+                names = [h for h in names if h not in done]
+                if not names:
+                    continue
+                context = None
+                if set(names) & cursors():
+                    kind = 'cursor'
+                elif names[0] in LETTERS:
+                    kind, (page, *part) = 'letters', LETTERS[names[0]]
+                    context = place_letters(blb.bitmap(game.load(page)[1])[0], pixels, own, *part)
+                elif TEXT in names:
+                    kind = 'text'
+                elif kind == 'piece':
+                    context = place_piece(blb.bitmap(game.load(room)[1])[0], pixels, *position, own)
+                name = add(names[0], frame, pixels, kind, context, own=own)
+                if kind == 'klaymen':
+                    animations.setdefault(names[0], []).append((pixels, *position, name, 1))
+                    own_colors[names[0]] = own
+                else:
+                    for other in names[1:]:
+                        add_line(other, frame, name, own)
+
     print(f'{len(index) + sum(map(len, animations.values()))} frames, {len(items)} unique images')
     images = list(items.values())
     with ProcessPoolExecutor(6) as pool:
-        for item, names in zip(images, pool.map(functools.partial(prepare, work, colors), images, chunksize=16)):
+        for item, names in zip(images, pool.map(functools.partial(prepare, work), images, chunksize=16)):
             item['inputs'] = names
         for model in contents:
             upscale(work, args, model, sorted({name for item in images if item['upscaler'] == model for name in item['inputs']}))
-        list(pool.map(functools.partial(pack, work, out, colors), images, chunksize=8))
+        list(pool.map(functools.partial(pack, work, out), images, chunksize=8))
         # The longest ones first, so that none of them is left over at the end
         order = sorted((h for h in animations if animations[h]), key=lambda h: -len(animations[h]))
-        finish = functools.partial(finish_animation, work, out, colors, standing)
-        for file_hash, names in zip(order, pool.map(finish, [animations[h] for h in order])):
-            index += [f'{file_hash:08X} {frame} {name}' for frame, name in enumerate(names)]
+        used = [own_colors.get(h, colors) for h in order]
+        groups = [[] if h in own_colors else standing for h in order]
+        finish = functools.partial(finish_animation, work, out)
+        for file_hash, own, names in zip(order, used, pool.map(finish, used, groups, [animations[h] for h in order])):
+            for frame, name in enumerate(names):
+                add_line(file_hash, frame, name, own)
     keep = {line.split()[2] for line in index}
     for path in glob.glob(f'{out}/*.hdz'):
         if os.path.basename(path)[:-4] not in keep:
@@ -785,7 +1047,7 @@ def main():
     with open(f'{out}/index.txt', 'w', newline='\n') as f:
         f.write('\n'.join(index) + '\n')
     with open(f'{out}/palette.bin', 'wb') as f:
-        f.write(colors.tobytes())
+        f.write(b''.join(palettes))
     print(f'Done: {out}')
 
 

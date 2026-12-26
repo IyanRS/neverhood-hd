@@ -19,10 +19,8 @@ namespace Neverhood {
 
 static const uint32 kMaxCacheSize = 512 * 1024 * 1024;
 
-HdArt::HdArt() : _enabled(false), _cacheSize(0), _useCounter(0), _hasDelta(false) {
-	memset(_refPalette, 0, sizeof(_refPalette));
+HdArt::HdArt() : _enabled(false), _cacheSize(0), _useCounter(0) {
 	memset(_colors, 0, sizeof(_colors));
-	memset(_delta, 0, sizeof(_delta));
 }
 
 HdArt::~HdArt() {
@@ -34,17 +32,27 @@ bool HdArt::init(const Common::Path &path) {
 	Common::File indexFile, paletteFile;
 	if (!indexFile.open(Common::FSNode(path.appendComponent("index.txt"))) ||
 		!paletteFile.open(Common::FSNode(path.appendComponent("palette.bin"))) ||
-		paletteFile.read(_refPalette, 768) != 768) {
+		paletteFile.size() < 768) {
 		warning("HdArt: No HD art found in %s", path.toString().c_str());
 		return false;
 	}
+	_refPalettes.resize(paletteFile.size() / 768);
+	for (uint i = 0; i < _refPalettes.size(); i++) {
+		paletteFile.read(_refPalettes[i]._colors, 768);
+		_refPalettes[i]._isCurrent = false;
+	}
 	while (!indexFile.eos()) {
 		uint32 fileHash;
-		uint frameIndex;
+		uint frameIndex, palette = 0;
 		char name[17];
 		const Common::String line = indexFile.readLine();
-		if (sscanf(line.c_str(), "%x %u %16s", &fileHash, &frameIndex, name) == 3)
-			_index[((uint64)fileHash << 32) | frameIndex] = name;
+		// The number of the palette is only there if it isn't the first one
+		if (sscanf(line.c_str(), "%x %u %16s %u", &fileHash, &frameIndex, name, &palette) >= 3 && palette < _refPalettes.size()) {
+			IndexEntry entry;
+			entry._name = name;
+			entry._palette = palette;
+			_index[((uint64)fileHash << 32) | frameIndex] = entry;
+		}
 	}
 	_screen.create(640 * kHdScale, 480 * kHdScale, getFormat());
 	_enabled = true;
@@ -55,7 +63,7 @@ HdImagePtr HdArt::getImage(uint32 fileHash, uint frameIndex) {
 	const uint64 key = ((uint64)fileHash << 32) | frameIndex;
 	if (!_index.contains(key))
 		return HdImagePtr();
-	const Common::String &name = _index[key];
+	const Common::String &name = _index[key]._name;
 	if (_cache.contains(name)) {
 		_cache[name]._lastUsed = ++_useCounter;
 		return _cache[name]._image;
@@ -73,6 +81,7 @@ HdImagePtr HdArt::getImage(uint32 fileHash, uint frameIndex) {
 	HdImagePtr image(new HdImage());
 	image->_width = stream->readUint16LE();
 	image->_height = stream->readUint16LE();
+	image->_palette = _index[key]._palette;
 	image->_surface.create(image->_width * kHdScale, image->_height * kHdScale, getFormat());
 	const uint32 size = image->_surface.pitch * image->_surface.h;
 	if (stream->read(image->_surface.getPixels(), size) != size) {
@@ -100,11 +109,12 @@ void HdArt::trimCache() {
 	}
 }
 
-void HdArt::bind(const Graphics::Surface *surface, uint32 fileHash, uint frameIndex, bool flipX, bool flipY) {
+void HdArt::bind(const Graphics::Surface *surface, uint32 fileHash, uint frameIndex, bool flipX, bool flipY, bool hideShadow) {
 	HdBinding binding;
 	binding._image = getImage(fileHash, frameIndex);
 	binding._flipX = flipX;
 	binding._flipY = flipY;
+	binding._hideShadow = hideShadow;
 	if (binding._image) {
 		_bindings[surface] = binding;
 	} else {
@@ -137,18 +147,30 @@ HdBinding HdArt::getBinding(const Graphics::Surface *surface) const {
 }
 
 void HdArt::setPalette(const byte *palette) {
-	// The HD art is baked with a reference palette. Fades and recoloring are
-	// applied as the difference between that and the current palette.
-	_hasDelta = false;
 	for (int i = 0; i < 256; i++) {
 		const byte *color = palette + i * 4;
 		_colors[i] = 0xFF000000 | (color[0] << 16) | (color[1] << 8) | color[2];
-		for (int c = 0; c < 3; c++) {
-			_delta[i][c] = color[c] - _refPalette[i * 3 + c];
-			if (_delta[i][c] != 0)
-				_hasDelta = true;
+	}
+	for (uint i = 0; i < _refPalettes.size(); i++)
+		_refPalettes[i]._isCurrent = false;
+}
+
+const HdArt::RefPalette &HdArt::getRefPalette(uint index) {
+	// The HD art is made with the colors of the room it's in. Fades, recoloring and other
+	// rooms are applied as the difference between those and the current palette.
+	RefPalette &ref = _refPalettes[index];
+	if (!ref._isCurrent) {
+		ref._isCurrent = true;
+		ref._hasDelta = false;
+		for (int i = 0; i < 256; i++) {
+			for (int c = 0; c < 3; c++) {
+				ref._delta[i][c] = (int)((_colors[i] >> (16 - c * 8)) & 0xFF) - ref._colors[i * 3 + c];
+				if (ref._delta[i][c] != 0)
+					ref._hasDelta = true;
+			}
 		}
 	}
+	return ref;
 }
 
 static const int kShadowColor = 64; // Klaymen's shadow, every room has its own
@@ -171,6 +193,132 @@ byte HdArt::findNearestIndex(const Graphics::Surface &surface, int x, int y) con
 		}
 	}
 	return nearest;
+}
+static uint32 addDelta(uint32 color, const int16 *delta) {
+	const int r = CLIP<int>(((color >> 16) & 0xFF) + delta[0], 0, 255);
+	const int g = CLIP<int>(((color >> 8) & 0xFF) + delta[1], 0, 255);
+	const int b = CLIP<int>((color & 0xFF) + delta[2], 0, 255);
+	return (color & 0xFF000000) | (r << 16) | (g << 8) | b;
+}
+
+bool HdArt::isShadow(uint32 color, const RefPalette &ref) const {
+	const byte *shadow = ref._colors + kShadowColor * 3;
+	return ABS((int)((color >> 16) & 0xFF) - shadow[0]) + ABS((int)((color >> 8) & 0xFF) - shadow[1]) +
+		ABS((int)(color & 0xFF) - shadow[2]) < 12;
+}
+
+uint32 HdArt::recolor(uint32 color, const RefPalette &ref, const Graphics::Surface &surface, int x, int y) const {
+	// Smooth weights of an original pixel and its neighbors, for each place in it. They add up to 256.
+	static const int kWeights[kHdScale][3] = { { 104, 142, 10 }, { 60, 167, 29 }, { 29, 167, 60 }, { 10, 142, 104 } };
+	const int r = (color >> 16) & 0xFF, g = (color >> 8) & 0xFF, b = color & 0xFF;
+	const int centerX = x / kHdScale, centerY = y / kHdScale;
+	if (*(const byte *)surface.getBasePtr(centerX, centerY) == 0 && isShadow(color, ref))
+		return addDelta(color, ref._delta[kShadowColor]);
+	// The original is dithered, the change of a single pixel would show its dots again.
+	// So mix the changes of the pixels around it, mostly of the ones with a similar color.
+	int sum = 0, change[3] = { 0, 0, 0 };
+	for (int dy = -1; dy <= 1; dy++) {
+		if (centerY + dy < 0 || centerY + dy >= surface.h)
+			continue;
+		const byte *row = (const byte *)surface.getBasePtr(0, centerY + dy);
+		for (int dx = -1; dx <= 1; dx++) {
+			if (centerX + dx < 0 || centerX + dx >= surface.w || row[centerX + dx] == 0)
+				continue;
+			const byte index = row[centerX + dx];
+			const byte *other = ref._colors + index * 3;
+			const int distance = (ABS(r - other[0]) + ABS(g - other[1]) + ABS(b - other[2])) / 16;
+			const int weight = kWeights[y % kHdScale][dy + 1] * kWeights[x % kHdScale][dx + 1] / (4 + distance * distance) + 1;
+			sum += weight;
+			for (int c = 0; c < 3; c++)
+				change[c] += weight * ref._delta[index][c];
+		}
+	}
+	if (sum == 0)
+		return addDelta(color, ref._delta[findNearestIndex(surface, centerX, centerY)]);
+	const int16 delta[3] = { (int16)(change[0] / sum), (int16)(change[1] / sum), (int16)(change[2] / sum) };
+	return addDelta(color, delta);
+}
+
+HdImagePtr HdArt::createCanvas(const Graphics::Surface &surface, uint palette) const {
+	// What was drawn there without HD art stays as it is
+	const byte *colors = _refPalettes[palette]._colors;
+	HdImagePtr canvas(new HdImage());
+	canvas->_width = surface.w;
+	canvas->_height = surface.h;
+	canvas->_palette = palette;
+	canvas->_surface.create(surface.w * kHdScale, surface.h * kHdScale, getFormat());
+	for (int y = 0; y < canvas->_surface.h; y++) {
+		const byte *indices = (const byte *)surface.getBasePtr(0, y / kHdScale);
+		uint32 *dest = (uint32 *)canvas->_surface.getBasePtr(0, y);
+		for (int x = 0; x < canvas->_surface.w; x++) {
+			const byte index = indices[x / kHdScale];
+			const byte *color = colors + index * 3;
+			dest[x] = index ? 0xFF000000 | (color[0] << 16) | (color[1] << 8) | color[2] : 0;
+		}
+	}
+	return canvas;
+}
+
+void HdArt::copyRect(const Graphics::Surface &dest, const Graphics::Surface &source, int destX, int destY, const Common::Rect &sourceRect) {
+	// The game writes text by copying letters into the page. Do the same with the HD art of both.
+	// Has to be called before the original pixels are copied.
+	HdBinding page = getBinding(&dest), letters = getBinding(&source);
+	const bool isPlain = !page._flipX && !page._flipY && !page._hideShadow && !letters._flipX && !letters._flipY && !letters._hideShadow;
+	if ((!page._image && !letters._image) || !isPlain || (page._image && page._image->_isVideo) || (letters._image && letters._image->_isVideo)) {
+		unbind(&dest);
+		return;
+	}
+
+	if (!page._image) {
+		page._image = createCanvas(dest, letters._image->_palette);
+	} else if (!page._image->_isCanvas) {
+		// Other surfaces may show the same art. Surfaces can be larger than what was drawn into them.
+		const HdImagePtr art = page._image;
+		page._image = createCanvas(dest, art->_palette);
+		const int width = MIN(art->_surface.w, page._image->_surface.w), height = MIN(art->_surface.h, page._image->_surface.h);
+		page._image->_surface.copyRectToSurface(art->_surface.getPixels(), art->_surface.pitch, 0, 0, width, height);
+	}
+	HdImage &canvas = *page._image;
+	canvas._isCanvas = true;
+	_bindings[&dest] = page;
+	if (!letters._image)
+		letters._image = createCanvas(source, canvas._palette);
+
+	// Both may have been made with different colors
+	RefPalette change;
+	const RefPalette &from = _refPalettes[letters._image->_palette], &to = _refPalettes[canvas._palette];
+	change._hasDelta = false;
+	memcpy(change._colors, from._colors, sizeof(change._colors));
+	for (int i = 0; i < 256; i++)
+		for (int c = 0; c < 3; c++) {
+			change._delta[i][c] = to._colors[i * 3 + c] - from._colors[i * 3 + c];
+			if (i != 0 && change._delta[i][c] != 0)
+				change._hasDelta = true;
+		}
+
+	const Graphics::Surface &art = letters._image->_surface;
+	const int offsetX = (destX - sourceRect.left) * kHdScale, offsetY = (destY - sourceRect.top) * kHdScale;
+	const int x0 = MAX(sourceRect.left * kHdScale, -offsetX), y0 = MAX(sourceRect.top * kHdScale, -offsetY);
+	const int x1 = MIN<int>(MIN<int>(sourceRect.right * kHdScale, art.w), canvas._surface.w - offsetX);
+	const int y1 = MIN<int>(MIN<int>(sourceRect.bottom * kHdScale, art.h), canvas._surface.h - offsetY);
+	for (int y = y0; y < y1; y++) {
+		const uint32 *from32 = (const uint32 *)art.getBasePtr(0, y);
+		uint32 *to32 = (uint32 *)canvas._surface.getBasePtr(0, y + offsetY) + offsetX;
+		for (int x = x0; x < x1; x++) {
+			uint32 color = from32[x];
+			const uint32 alpha = color >> 24;
+			if (alpha == 0)
+				continue;
+			if (change._hasDelta)
+				color = recolor(color, change, source, x, y);
+			const uint32 under = to32[x];
+			const uint32 rest = (under >> 24) * (255 - alpha) / 255, sum = alpha + rest;
+			uint32 mixed = sum << 24;
+			for (int shift = 0; shift < 24; shift += 8)
+				mixed |= ((((color >> shift) & 0xFF) * alpha + ((under >> shift) & 0xFF) * rest) / sum) << shift;
+			to32[x] = mixed;
+		}
+	}
 }
 
 void HdArt::blit(const RenderItem &item, const Common::Rect &clipRect) {
@@ -199,7 +347,8 @@ void HdArt::blit(const RenderItem &item, const Common::Rect &clipRect) {
 		return;
 	}
 
-	const bool hasDelta = _hasDelta && !image->_isVideo;
+	const RefPalette &ref = getRefPalette(image->_palette);
+	const bool hasDelta = ref._hasDelta && !image->_isVideo;
 	const int hdWidth = image->_surface.w, hdHeight = image->_surface.h;
 	for (int y = y0 * kHdScale; y < y1 * kHdScale; y++) {
 		const int surfaceY = (item._srcY - item._destY) * kHdScale + y;
@@ -215,32 +364,17 @@ void HdArt::blit(const RenderItem &item, const Common::Rect &clipRect) {
 			memcpy(dest, source + surfaceX, (surfaceEndX - surfaceX) * 4);
 			continue;
 		}
-		int lastX = -1;
-		byte index = 0;
 		for (; surfaceX < surfaceEndX; surfaceX++, dest++) {
-			const uint32 color = source[item._hd._flipX ? hdWidth - 1 - surfaceX : surfaceX];
+			uint32 color = source[item._hd._flipX ? hdWidth - 1 - surfaceX : surfaceX];
 			const uint32 alpha = color >> 24;
 			if (alpha == 0)
 				continue;
+			if (item._hd._hideShadow && indices[surfaceX / kHdScale] == 0 && isShadow(color, ref))
+				continue;
+			if (hasDelta)
+				color = item._transparent ? recolor(color, ref, *item._surface, surfaceX, surfaceY) :
+					addDelta(color, ref._delta[indices[surfaceX / kHdScale]]);
 			int r = (color >> 16) & 0xFF, g = (color >> 8) & 0xFF, b = color & 0xFF;
-			if (hasDelta) {
-				if (surfaceX / kHdScale != lastX) {
-					lastX = surfaceX / kHdScale;
-					index = indices[lastX];
-					if (index == 0 && item._transparent)
-						index = findNearestIndex(*item._surface, lastX, surfaceY / kHdScale);
-				}
-				// The transparent color is different in every room and never visible
-				if (index != 0 || !item._transparent) {
-					const byte *shadow = _refPalette + kShadowColor * 3;
-					const bool isShadow = item._transparent && indices[lastX] == 0 &&
-						ABS(r - shadow[0]) + ABS(g - shadow[1]) + ABS(b - shadow[2]) < 12;
-					const int16 *delta = _delta[isShadow ? kShadowColor : index];
-					r = CLIP<int>(r + delta[0], 0, 255);
-					g = CLIP<int>(g + delta[1], 0, 255);
-					b = CLIP<int>(b + delta[2], 0, 255);
-				}
-			}
 			if (alpha != 255) {
 				const uint32 under = *dest;
 				r = (r * alpha + ((under >> 16) & 0xFF) * (255 - alpha)) / 255;
@@ -259,6 +393,13 @@ void HdArt::updateCursor(const Graphics::Surface &cursor, uint32 fileHash, int s
 	surface.create(rect.width(), rect.height(), getFormat());
 	if (image && (sheetX + 32) <= image->_width && (sheetY + 32) <= image->_height) {
 		surface.copyRectToSurface(image->_surface.getBasePtr(sheetX * kHdScale, sheetY * kHdScale), image->_surface.pitch, 0, 0, rect.width(), rect.height());
+		const RefPalette &ref = getRefPalette(image->_palette);
+		for (int y = 0; ref._hasDelta && y < rect.height(); y++) {
+			uint32 *row = (uint32 *)surface.getBasePtr(0, y);
+			for (int x = 0; x < rect.width(); x++)
+				if (row[x] >> 24)
+					row[x] = recolor(row[x], ref, cursor, x, y);
+		}
 	} else {
 		for (int y = 0; y < rect.height(); y++)
 			for (int x = 0; x < rect.width(); x++) {
