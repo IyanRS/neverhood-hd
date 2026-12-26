@@ -70,6 +70,7 @@ CORNER_BLUR, CORNER_BOOST = 0.9, 3  # How round corners are, and how much of the
 LIP_BLUR, LIP_BOOST = 0.7, 3  # The same for his lips
 SHADOW = 64  # Klaymen uses the colors 1-63 in every room, 64 is his shadow
 FRINGE_COLORS = [28, 29, 30, 32, 33, 34, 35, 36, 38, 39, 40]
+SHADOW_PLACEHOLDER = (0, 255, 0)  # In many files the shadow is pure green, the game replaces it with the color of the room
 SHADOW_BROWN = 1  # How much of the green is taken out of the shadows on him, 0 to 1
 STEM_BROWNS = np.float32([[5, 5, 12], [11, 19, 35], [22, 24, 55], [35, 40, 80], [62, 67, 107], [90, 99, 140]])  # BGR
 
@@ -82,6 +83,11 @@ def klaymen_animations():
         room = f.read()
     source += room[room.index('KmScene1001::KmScene1001'):room.index('KmScene1002::KmScene1002')]
     return sorted({int(h, 16) for h in re.findall(r'(?:startAnimation(?:ByHash)?\(|_nextAnimFileHash = )(0x[0-9A-Fa-f]+)', source)})
+
+
+def add_border(image):
+    """Continues a picture past its edges. It's mirrored: repeated pixels are lines, which the upscaler continues into the picture."""
+    return np.ascontiguousarray(np.pad(image, [(PAD, PAD), (PAD, PAD)] + [(0, 0)] * (image.ndim - 2), 'reflect'))
 
 
 def fill_outside(image, solid):
@@ -125,6 +131,17 @@ def find_shadows(pixels, solid):
     _, labels, stats, _ = cv2.connectedComponentsWithStats(thick)
     large = (stats[:, cv2.CC_STAT_AREA] >= 30) & (np.arange(len(stats)) > 0)
     return (cv2.dilate(large[labels].astype(np.uint8), np.ones((3, 3), np.uint8)) & olive) > 0
+
+
+def usual_fringe(pixels, own, colors):
+    """Some files have their own colors for the green fringe. Replaces them with the usual ones, which are cleaned up later."""
+    red, green, blue = own.astype(int).T
+    olive = (red <= 140) & (green <= red + 8) & (green > 0.83 * red) & (blue < 0.45 * red) & (np.arange(256) > SHADOW)
+    light = np.float32([0.299, 0.587, 0.114])
+    usual = np.arange(256, dtype=np.uint8)
+    for i in np.flatnonzero(olive):
+        usual[i] = min(FRINGE_COLORS, key=lambda k: abs(float((colors[k].astype(np.float32) - own[i]) @ light)))
+    return usual[pixels]
 
 
 def clean_outline(image, pixels, solid):
@@ -222,6 +239,8 @@ def remove_dots(image, solid):
 
 def clean(pixels, colors, klaymen):
     """Returns the picture for the upscaler, with a border and without what's only there because of the green screen."""
+    if not klaymen and min(pixels.shape) > PAD and np.mean([(side > 0).mean() for side in (pixels[0], pixels[-1], pixels[:, 0], pixels[:, -1])]) > 0.5:
+        return fill_outside(add_border(colors[pixels][..., ::-1]), add_border(pixels > 0))  # It fills its box, like a room
     image = np.ascontiguousarray(np.pad(colors[pixels][..., ::-1], ((PAD, PAD), (PAD, PAD), (0, 0)), 'edge'))
     stem = find_stem(pixels, colors) if klaymen else None
     pixels = np.pad(pixels, PAD)
@@ -293,12 +312,12 @@ def prepare(work, item):
     if kind in ('piece', 'letters'):
         images = [item['context']]
     elif kind in ('room', 'text'):
-        images = [np.ascontiguousarray(np.pad(colors[item['pixels']][..., ::-1], ((PAD, PAD), (PAD, PAD), (0, 0)), 'edge'))]
+        images = [add_border(colors[item['pixels']][..., ::-1])]
     elif item['still']:
         average, image, _ = hold_still(item, colors)
         images = [image, average]
     else:
-        images = [clean(item['pixels'], colors, kind == 'klaymen')]
+        images = [clean(without_shadow(item['pixels']) if kind == 'shadowed' else item['pixels'], colors, kind == 'klaymen')]
     names = []
     for image in images:
         names.append(hashlib.md5(image.tobytes() + repr((image.shape, item['model'])).encode()).hexdigest()[:16])
@@ -502,6 +521,18 @@ def soft_shadow(pixels):
     return np.clip(alpha, 0, 1)[border:-border, border:-border]
 
 
+def without_shadow(pixels):
+    return np.where(pixels == SHADOW, 0, pixels)
+
+
+def add_shadow(image, solid, pixels, colors):
+    """Puts a picture with this mask in front of its soft shadow. Returns the new picture and its mask."""
+    shadow = soft_shadow(pixels) * (1 - solid)
+    alpha = solid + shadow
+    color = colors[SHADOW][::-1].astype(np.float32)
+    return (image * solid[..., None] + color * shadow[..., None]) / np.maximum(alpha, 1e-3)[..., None], alpha
+
+
 def pack(work, out, item):
     pixels, kind = item['still'][0] if item['still'] else item['pixels'], item['kind']
     colors = item['colors']
@@ -513,17 +544,20 @@ def pack(work, out, item):
         if kind == 'text':
             smooth = cv2.resize(colors[pixels][..., ::-1], None, fx=SCALE, fy=SCALE, interpolation=cv2.INTER_CUBIC)
             image[TEXT_TOP * SCALE:] = smooth[TEXT_TOP * SCALE:]
-    elif kind in ('piece', 'object'):
+    elif kind in ('piece', 'object', 'shadowed'):
         # Pieces may be cut off by their bounding box, don't fade them out there
-        small = small_parts(pixels > 0)
-        alpha = straighten_outline(pixels > 0, small)
+        solid = (without_shadow(pixels) if kind == 'shadowed' else pixels) > 0
+        small = small_parts(solid)
+        alpha = straighten_outline(solid, small)
         # Next to the outline the colors are mixed with what's behind the piece, continue the ones from further inside
-        solid = np.pad((pixels > 0).repeat(SCALE, 0).repeat(SCALE, 1) & (alpha > 0.5), 1, 'edge')
+        solid = np.pad(solid.repeat(SCALE, 0).repeat(SCALE, 1) & (alpha > 0.5), 1, 'edge')
         inside = distance_transform_edt(solid)[1:-1, 1:-1] > SCALE * 0.75
         if inside.any():
             nearest = distance_transform_edt(~inside, return_indices=True)[1]
             smooth = cv2.GaussianBlur(image[nearest[0], nearest[1]], (0, 0), 2)
             image = np.where(inside[..., None], image, smooth * (1 - small[..., None]) + image * small[..., None])
+        if kind == 'shadowed':
+            image, alpha = add_shadow(image, alpha, pixels, colors)
     elif kind == 'cursor':
         alpha = enlarge_mask(pixels > 0, 0.7)
     elif kind == 'letters':
@@ -542,10 +576,7 @@ def pack(work, out, item):
             image = still + (image - still) * np.clip(enlarge(moved), 0, 1)[..., None]
             image = np.clip(add_light(image, enlarge(light_change(item, colors, moved))), 0, 255)
         a = smooth_outline(body(pixels, keep_corners=True), find_lips(pixels, colors))
-        s = soft_shadow(pixels) * (1 - a)
-        alpha = a + s
-        shadow_color = colors[SHADOW][::-1].astype(np.float32)
-        image = (image * a[..., None] + shadow_color * s[..., None]) / np.maximum(alpha, 1e-3)[..., None]
+        image, alpha = add_shadow(image, a, pixels, colors)
     bgra = np.dstack([image, alpha * 255]).clip(0, 255).round().astype(np.uint8)
     bgra[bgra[..., 3] == 0] = 0
     folder = f'{work}/klaymen' if kind == 'klaymen' else out
@@ -877,7 +908,11 @@ def room_pieces(game, colors):
             area = room[top + 256:top + 256 + height, left + 256:left + 256 + width]
             area[pixels > 0] = pixels[pixels > 0]
             if first is None:
-                first = room[256:-256, 256:-256]
+                first = room[256:-256, 256:-256].copy()
+            # Now what's around the room is mirrored with the piece in it
+            room = np.pad(room[256:-256, 256:-256], 256, 'reflect')
+            area = room[top + 256:top + 256 + height, left + 256:left + 256 + width]
+            area[pixels > 0] = pixels[pixels > 0]
             context = room[top + 256 - PAD:top + 256 + height + PAD, left + 256 - PAD:left + 256 + width + PAD]
             if flipped:
                 context, pixels = context[:, ::-1], pixels[:, ::-1]
@@ -889,9 +924,9 @@ def room_pieces(game, colors):
 def place_piece(room, pixels, left, top, colors):
     """Returns the piece in its place in the room, with a border"""
     height, width = pixels.shape
-    area = np.pad(room, PAD, 'edge')[top:top + height + 2 * PAD, left:left + width + 2 * PAD].copy()
-    inside = area[PAD:PAD + height, PAD:PAD + width]
-    inside[pixels > 0] = pixels[pixels > 0]
+    room = room.copy()
+    room[top:top + height, left:left + width][pixels > 0] = pixels[pixels > 0]
+    area = add_border(room)[top:top + height + 2 * PAD, left:left + width + 2 * PAD]
     return np.ascontiguousarray(colors[area][..., ::-1])
 
 
@@ -1016,6 +1051,13 @@ def main():
                     kind = 'text'
                 elif kind == 'piece':
                     context = place_piece(blb.bitmap(game.load(room)[1])[0], pixels, *position, own)
+                if kind == 'klaymen':  # His colors are the same in every room, the last one is for highlights
+                    own = np.concatenate([own[:1], colors[1:SHADOW + 1], own[SHADOW + 1:-1], colors[-1:]])
+                    pixels = usual_fringe(pixels, own, colors)
+                elif kind == 'object' and tuple(own[SHADOW]) == SHADOW_PLACEHOLDER and (pixels == SHADOW).any():
+                    own = own.copy()
+                    own[SHADOW] = colors[SHADOW]
+                    kind = 'shadowed'
                 name = add(names[0], frame, pixels, kind, context, own=own)
                 if kind == 'klaymen':
                     animations.setdefault(names[0], []).append((pixels, *position, name, 1))

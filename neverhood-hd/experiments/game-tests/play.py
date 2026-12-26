@@ -8,7 +8,7 @@
 The program has to be built with the null backend (configure --backend=null). The time is simulated and the random
 numbers always start the same, so two runs of the same game give the same pictures. --real-time plays at normal speed.
 A script which begins with "0 start MODULE SCENE VIEW" doesn't play from the beginning. MODULE is a hash from
-GameModule::createModule, VIEW the position in a place seen through Klaymen's eyes.
+GameModule::createModule, VIEW the position in a place seen through Klaymen's eyes. Pairs of variables (gamevars.h) and values may follow.
 The pictures show the game's art: keep them out of the repository.
 """
 import argparse, os, struct, subprocess, sys, time
@@ -28,9 +28,9 @@ savepath={saves}
 """
 
 
-def write_save(path, module, scene, view):
+def write_save(path, module, scene, view, *more):
     """Writes a saved game which only knows where Klaymen is. The numbers are from gamevars.h."""
-    values = {0x91080831: module, 0x108A4870: scene, 0x82C80875: 0, 0x4200189E: view}
+    values = {0x91080831: module, 0x108A4870: scene, 0x82C80875: 0, 0x4200189E: view, **dict(zip(more[::2], more[1::2]))}
     data = struct.pack('<IB', 0, 0)
     data += struct.pack('>4sIBHHB8B', b'THMB', 22, 2, 0, 0, 2, 3, 2, 3, 8, 11, 5, 0, 0) + bytes(17)
     data += struct.pack('<IIIhh', len(values) + 1, 0, 0, 1, -1)

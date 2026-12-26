@@ -202,9 +202,10 @@ static uint32 addDelta(uint32 color, const int16 *delta) {
 }
 
 bool HdArt::isShadow(uint32 color, const RefPalette &ref) const {
+	// The shadows have exactly this color. The smoothed outline of dark parts of Klaymen comes close to it.
 	const byte *shadow = ref._colors + kShadowColor * 3;
 	return ABS((int)((color >> 16) & 0xFF) - shadow[0]) + ABS((int)((color >> 8) & 0xFF) - shadow[1]) +
-		ABS((int)(color & 0xFF) - shadow[2]) < 12;
+		ABS((int)(color & 0xFF) - shadow[2]) < 3;
 }
 
 uint32 HdArt::recolor(uint32 color, const RefPalette &ref, const Graphics::Surface &surface, int x, int y) const {
