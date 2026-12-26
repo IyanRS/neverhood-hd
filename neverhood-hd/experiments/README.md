@@ -7,7 +7,7 @@ files, no upscaled art and no screenshots here, and none may be added.
 - `video/`: a model that combines neighboring frames of the videos.
 - `creases/`: invented clay creases for calm walls. **Rejected**, see below.
 - `tests/`: small scripts to measure and compare models. Quick and dense, not meant to be pretty.
-- `game-tests/`: input for the hidden test runs of the game (`NH_HIDDEN=1 NH_SCRIPT=file`, Windows backend only).
+- `game-tests/`: plays the game without a window from scripts and compares the pictures, see `game-tests/play.py`.
 - `logs/`: training logs. `setup/`: first downloads, training shortcuts and previews.
 - `../training/`: `characters.py`, `rooms.py` and new options in `scenes.py`, `sculpt.py` and `train.py`.
 
@@ -105,8 +105,11 @@ Everything that isn't in the repository can be made again:
        -e 's#venv/Scripts/python.exe#venv/bin/python#g'
    ```
 
-**On Linux** (not tested yet): `neverhood-hd/build.sh` and the small backend for the hidden test runs are only for Windows. The
-changes to the engine itself don't depend on Windows, so ScummVM's normal build should work:
-`./configure --disable-all-engines --enable-engine=neverhood && make -j$(nproc)`. The game reads the art from the folder in the
-setting `hd_art`. The Python tools compile `dcl.c` and `dither.c` by themselves with GCC, and realesrgan-ncnn-vulkan has a Linux
-version.
+**On Linux**: tested on 2026-12-26. ScummVM's normal build works, in a folder next to the repository:
+`../repo/configure --disable-all-engines --enable-engine=neverhood --disable-detection-full --enable-release && make -j$(nproc)`.
+The game reads the art from the folder in the setting `hd_art`. The Python tools compile `dcl.c` and `dither.c` by themselves
+with GCC, and realesrgan-ncnn-vulkan has a Linux version. Its art was identical to the art made on Windows in 229 compared frames.
+
+For the hidden play tests, build a second program with `--backend=null` added and start it with `game-tests/play.py`. It
+simulates the time, so 81 seconds of play take about 5, and two runs of the same game give the same pictures. On Windows
+the tests run at normal speed, and Klaymen's pose differs a little from run to run.
