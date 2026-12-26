@@ -53,6 +53,8 @@ The tool also repairs a few things:
   without visible seams. Their positions are listed at the top of `neverhood-hd/tools/bake.py`.
 - **Klaymen's outline** has an olive fringe in the original art, probably from filming in front of a green screen. It
   always uses the same few palette colors, which are replaced with the real colors next to them.
+- **While he stands still**, his pictures only differ by noise, which the upscaler turned into flicker. They're made from
+  one average, and only his eyes change when he blinks.
 - **His shadow** is painted into every frame as flat pixels of a single color. It's rebuilt with soft edges, sharper and
   darker near his feet.
 

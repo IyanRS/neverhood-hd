@@ -44,6 +44,9 @@ PIECES = [
 ]
 # Not used as the background of other pieces, because they disappear: the window opens, the button is only shown when pressed
 TEMPORARY = [0xC68C2299, 0x15288120]
+# He stands still in these, only his eyes move. The frames differ by noise, which the upscaler turns into flicker, so all
+# frames of a group are made from the average of its first animation.
+STILL = [[0x5420E254, 0x5900C41E], [0x582EC138, 0x5C24C018], [0x90D0D1D0]]
 SHADOW = 64  # Klaymen uses the colors 1-63 in every room, 64 is his shadow
 FRINGE_COLORS = [28, 29, 30, 32, 33, 34, 35, 36, 38, 39, 40]
 STEM_BROWNS = np.float32([[5, 5, 12], [11, 19, 35], [22, 24, 55], [35, 40, 80], [62, 67, 107], [90, 99, 140]])  # BGR
@@ -150,26 +153,45 @@ def brown_stem(image, pixels, stem):
     return np.where((stem & np.isin(pixels, FRINGE_COLORS))[..., None], brown, image).round().astype(np.uint8)
 
 
+def clean(pixels, colors, klaymen):
+    """Returns the picture for the upscaler, with a border and without what's only there because of the green screen."""
+    image = np.ascontiguousarray(np.pad(colors[pixels][..., ::-1], ((PAD, PAD), (PAD, PAD), (0, 0)), 'edge'))
+    stem = find_stem(pixels, colors) if klaymen else None
+    pixels = np.pad(pixels, PAD)
+    solid = body(pixels) if klaymen else pixels > 0
+    if not solid.any():
+        return image
+    if stem is not None:  # Separately, so their colors don't mix where they meet
+        stem = np.pad(stem, PAD)
+        rest = clean_outline(image, pixels, solid & ~stem)
+        image = np.where(stem[..., None], brown_stem(image, pixels, stem), rest)
+    elif klaymen:
+        image = clean_outline(image, pixels, solid)
+    return fill_outside(image, solid)
+
+
+def hold_still(image, still):
+    """Replaces the image with the average of others, except where something moved."""
+    average = np.mean(still, axis=0, dtype=np.float32)
+    if any(np.array_equal(image, other) for other in still):
+        return average.round().astype(np.uint8)
+    change = np.abs(cv2.GaussianBlur(image.astype(np.float32) - average, (0, 0), 1.2)).max(axis=2)
+    moved = cv2.dilate((change > 16).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(np.float32)
+    moved = cv2.GaussianBlur(moved, (0, 0), 1)[..., None]
+    return (average + (image - average) * moved).round().astype(np.uint8)
+
+
 def prepare(work, colors, item):
     """Writes the upscaler's input and returns its name, which depends on the content."""
-    pixels, kind, context = item['pixels'], item['kind'], item['context']
+    kind = item['kind']
     if kind == 'piece':
-        image = context
+        image = item['context']
+    elif kind == 'room':
+        image = np.ascontiguousarray(np.pad(colors[item['pixels']][..., ::-1], ((PAD, PAD), (PAD, PAD), (0, 0)), 'edge'))
     else:
-        image = np.ascontiguousarray(np.pad(colors[pixels][..., ::-1], ((PAD, PAD), (PAD, PAD), (0, 0)), 'edge'))
-        if kind != 'room':
-            pixels = np.pad(pixels, PAD)
-            solid = body(pixels) if kind == 'klaymen' else pixels > 0
-            if solid.any():
-                if kind == 'klaymen':
-                    stem = find_stem(item['pixels'], colors)
-                    if stem is None:
-                        image = clean_outline(image, pixels, solid)
-                    else:  # Separately, so their colors don't mix where they meet
-                        stem = np.pad(stem, PAD)
-                        rest = clean_outline(image, pixels, solid & ~stem)
-                        image = np.where(stem[..., None], brown_stem(image, pixels, stem), rest)
-                image = fill_outside(image, solid)
+        image = clean(item['pixels'], colors, kind == 'klaymen')
+        if item['still']:
+            image = hold_still(image, [clean(pixels, colors, True) for pixels in item['still']])
     name = hashlib.md5(image.tobytes() + repr((image.shape, item['model'])).encode()).hexdigest()[:16]
     path = f'{work}/in/{name}.png'
     if not os.path.exists(path):
@@ -276,7 +298,7 @@ def soft_shadow(pixels):
 
 
 def pack(work, out, colors, item):
-    pixels, kind = item['pixels'], item['kind']
+    pixels, kind = item['still'][0] if item['still'] else item['pixels'], item['kind']
     border = SCALE * PAD
     image = cv2.imread(f"{work}/up/{item['input']}.png")[border:-border, border:-border].astype(np.float32)
     height, width = pixels.shape
@@ -384,23 +406,28 @@ def main():
             contents[model] = hashlib.md5(f.read()).hexdigest()  # Part of the cache key, a retrained model may have the same name
     items, index = {}, []
 
-    def add(file_hash, frame, pixels, kind, context=None):
+    def add(file_hash, frame, pixels, kind, context=None, still=()):
         content = pixels.tobytes() + repr((pixels.shape, kind)).encode()
         if context is not None:
             content += context.tobytes()
+        content += b''.join(p.tobytes() for p in still)
         name = hashlib.md5(content).hexdigest()[:16]
         model = characters if kind == 'klaymen' else args.model
-        items.setdefault(name, dict(name=name, pixels=pixels, kind=kind, context=context, upscaler=model, model=contents[model]))
+        items.setdefault(name, dict(name=name, pixels=pixels, kind=kind, context=context, still=still, upscaler=model, model=contents[model]))
         index.append(f'{file_hash:08X} {frame} {name}')
 
     add(ROOM, 0, blb.bitmap(game.load(ROOM)[1])[0], 'room')
     add(CURSOR, 0, blb.bitmap(game.load(CURSOR)[1])[0], 'cursor')
     for file_hash, frame, pixels, context in room_pieces(game, colors):
         add(file_hash, frame, pixels, 'piece', context)
+    still = {}
+    for group in STILL:
+        frames = blb.animation(game.load(group[0])[1], group[0])
+        still.update(dict.fromkeys(group, frames))
     for file_hash in klaymen_animations():
         if file_hash in game.entries and file_hash not in [p[0] for p in PIECES]:
             for frame, pixels in enumerate(blb.animation(game.load(file_hash)[1], file_hash)):
-                add(file_hash, frame, pixels, 'klaymen')
+                add(file_hash, frame, pixels, 'klaymen', still=still.get(file_hash, ()))
 
     print(f'{len(index)} frames, {len(items)} unique images')
     images = list(items.values())
