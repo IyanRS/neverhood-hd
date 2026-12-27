@@ -1,0 +1,7 @@
+0 start 0x0002C818 6 0
+8000 shot fast_8000.bmp
+16000 shot fast_16000.bmp
+24000 shot fast_24000.bmp
+32000 shot fast_32000.bmp
+40000 shot fast_40000.bmp
+42000 quit

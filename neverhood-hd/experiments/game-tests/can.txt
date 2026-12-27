@@ -1,0 +1,4 @@
+0 start 0x81293110 8 0
+3000 shot can1.bmp
+6000 shot can2.bmp
+7000 quit

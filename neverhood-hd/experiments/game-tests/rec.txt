@@ -1,0 +1,3 @@
+0 start 0x11391412 8 0
+4000 shot rec.bmp
+4300 quit

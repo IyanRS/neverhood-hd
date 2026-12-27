@@ -1,5 +1,5 @@
-import sys,torch,torch.nn as nn,torch.nn.functional as F
-sys.path.insert(0,'D:/neverhood-hd/repo/neverhood-hd/training'); from network import Compact,load_compact
+import sys,os,torch,torch.nn as nn,torch.nn.functional as F
+sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))+'/../../training'); from network import Compact,load_compact
 def splat(col,pos,w,s=4):
     """col B,N,3,H,W  pos B,N,H,W,2 (small pixels of the current frame)  w B,N,H,W -> colours and weights on the s-times finer grid"""
     B,N,_,H,W=col.shape; X=(pos[...,0]+.5)*s-.5; Y=(pos[...,1]+.5)*s-.5; x0,y0=X.floor(),Y.floor(); fx,fy=X-x0,Y-y0; HS,WS=H*s,W*s; acc=col.new_zeros(B,4,HS*WS); C=torch.cat([col,torch.ones_like(col[:,:,:1])],2)

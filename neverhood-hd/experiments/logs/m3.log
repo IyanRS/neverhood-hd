@@ -1,0 +1,31 @@
+start NEW 33.63 3.465 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 4%, slow -0.94 fast -1.00
+3 min, step 1292: NEW 34.50 3.156 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 21%, slow -0.26 fast -0.08
+6 min, step 2573: NEW 34.61 3.122 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 36%, slow -0.16 fast +0.05
+9 min, step 3864: NEW 34.65 3.102 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 40%, slow -0.11 fast +0.12
+12 min, step 5153: NEW 34.68 3.091 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 41%, slow -0.08 fast +0.13
+15 min, step 6455: NEW 34.70 3.077 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 49%, slow -0.06 fast +0.15
+18 min, step 7725: NEW 34.72 3.070 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 52%, slow -0.05 fast +0.18
+21 min, step 8985: NEW 34.72 3.065 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 53%, slow -0.05 fast +0.18
+24 min, step 10192: NEW 34.73 3.060 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 50%, slow -0.04 fast +0.19
+27 min, step 11461: NEW 34.73 3.062 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 50%, slow -0.02 fast +0.19
+30 min, step 12747: NEW 34.74 3.051 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 52%, slow -0.02 fast +0.19
+33 min, step 14034: NEW 34.75 3.044 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 53%, slow -0.00 fast +0.21
+36 min, step 15285: NEW 34.74 3.048 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 51%, slow -0.02 fast +0.20
+39 min, step 16595: NEW 34.76 3.042 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 56%, slow -0.01 fast +0.22
+42 min, step 17901: NEW 34.76 3.042 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 56%, slow +0.00 fast +0.23
+45 min, step 19192: NEW 34.75 3.039 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 57%, slow -0.00 fast +0.21
+48 min, step 20470: NEW 34.75 3.040 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 56%, slow -0.00 fast +0.22
+51 min, step 21711: NEW 34.75 3.041 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 55%, slow +0.00 fast +0.23
+54 min, step 22964: NEW 34.76 3.041 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 58%, slow +0.01 fast +0.21
+57 min, step 24246: NEW 34.78 3.037 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 61%, slow +0.03 fast +0.22
+60 min, step 25341: NEW 34.79 3.027 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 62%, slow +0.05 fast +0.23
+63 min, step 26326: NEW 34.81 3.027 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 65%, slow +0.07 fast +0.25
+66 min, step 27440: NEW 34.83 3.021 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 67%, slow +0.09 fast +0.27
+69 min, step 28671: NEW 34.83 3.019 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 65%, slow +0.09 fast +0.26
+72 min, step 29933: NEW 34.82 3.024 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 66%, slow +0.09 fast +0.26
+75 min, step 31076: NEW 34.83 3.024 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 68%, slow +0.10 fast +0.26
+78 min, step 32241: NEW 34.83 3.022 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 68%, slow +0.10 fast +0.25
+81 min, step 33445: NEW 34.84 3.016 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 66%, slow +0.11 fast +0.28
+84 min, step 34596: NEW 34.85 3.015 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 67%, slow +0.12 fast +0.27
+87 min, step 35843: NEW 34.85 3.012 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 67%, slow +0.12 fast +0.26
+end 36887 NEW 34.85 3.014 | last video model 34.69 3.160 | small+filter 33.64 3.497 | small 33.40 3.645 | beats last in 70%, slow +0.12 fast +0.27 2.3GB

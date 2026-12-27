@@ -1,0 +1,14 @@
+0 start 0x81293110 1008 0 0xF0402B0A 0x8004001B
+3000 shot cannon_3000.bmp
+7000 shot cannon_7000.bmp
+11000 shot cannon_11000.bmp
+15000 shot cannon_15000.bmp
+19000 shot cannon_19000.bmp
+23000 shot cannon_23000.bmp
+27000 shot cannon_27000.bmp
+31000 shot cannon_31000.bmp
+35000 shot cannon_35000.bmp
+39000 shot cannon_39000.bmp
+43000 shot cannon_43000.bmp
+47000 shot cannon_47000.bmp
+50000 quit

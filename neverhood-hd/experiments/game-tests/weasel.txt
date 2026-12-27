@@ -1,0 +1,19 @@
+0 start 0x08250000 2 0
+4000 shot weasel_4000.bmp
+15000 shot weasel_15000.bmp
+26000 shot weasel_26000.bmp
+37000 shot weasel_37000.bmp
+48000 shot weasel_48000.bmp
+59000 shot weasel_59000.bmp
+70000 shot weasel_70000.bmp
+81000 shot weasel_81000.bmp
+92000 shot weasel_92000.bmp
+103000 shot weasel_103000.bmp
+114000 shot weasel_114000.bmp
+125000 shot weasel_125000.bmp
+136000 shot weasel_136000.bmp
+147000 shot weasel_147000.bmp
+158000 shot weasel_158000.bmp
+169000 shot weasel_169000.bmp
+180000 shot weasel_180000.bmp
+185000 quit

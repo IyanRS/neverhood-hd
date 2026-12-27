@@ -1,0 +1,9 @@
+0 start 0x40271018 7 0
+6000 shot c6000.bmp
+20000 shot c20000.bmp
+31000 shot c31000.bmp
+47000 shot c47000.bmp
+62000 shot c62000.bmp
+93000 shot c93000.bmp
+105000 shot c105000.bmp
+112000 quit

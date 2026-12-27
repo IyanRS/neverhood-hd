@@ -1,0 +1,12 @@
+0 start 0x00478311 2 0
+3000 shot chaseend_3000.bmp
+5000 shot chaseend_5000.bmp
+7000 shot chaseend_7000.bmp
+9000 shot chaseend_9000.bmp
+11000 shot chaseend_11000.bmp
+13000 shot chaseend_13000.bmp
+15000 shot chaseend_15000.bmp
+17000 shot chaseend_17000.bmp
+19000 shot chaseend_19000.bmp
+21000 shot chaseend_21000.bmp
+22000 quit

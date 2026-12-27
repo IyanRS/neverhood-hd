@@ -1,0 +1,13 @@
+0 start 0x04212331 0 0
+3000 shot mushroom_3000.bmp
+7000 shot mushroom_7000.bmp
+11000 shot mushroom_11000.bmp
+15000 shot mushroom_15000.bmp
+19000 shot mushroom_19000.bmp
+23000 shot mushroom_23000.bmp
+27000 shot mushroom_27000.bmp
+31000 shot mushroom_31000.bmp
+35000 shot mushroom_35000.bmp
+39000 shot mushroom_39000.bmp
+43000 shot mushroom_43000.bmp
+45000 quit

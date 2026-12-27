@@ -1,0 +1,4 @@
+0 start 0x40271018 1002 0 0x40040831 2
+3000 shot fruitfast_3000.bmp
+40000 shot fruitfast_40000.bmp
+41000 quit

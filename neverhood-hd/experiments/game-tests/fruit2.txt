@@ -1,0 +1,15 @@
+0 start 0x40271018 1002 0 0x40040831 2
+3000 shot fruit2_3000.bmp
+10000 shot fruit2_10000.bmp
+17000 shot fruit2_17000.bmp
+24000 shot fruit2_24000.bmp
+31000 shot fruit2_31000.bmp
+38000 shot fruit2_38000.bmp
+45000 shot fruit2_45000.bmp
+52000 shot fruit2_52000.bmp
+59000 shot fruit2_59000.bmp
+66000 shot fruit2_66000.bmp
+73000 shot fruit2_73000.bmp
+80000 shot fruit2_80000.bmp
+87000 shot fruit2_87000.bmp
+92000 quit

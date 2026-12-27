@@ -1,0 +1,22 @@
+0 start 0x11391412 8 0
+3100 move 300 470
+4470 shot dn1.bmp
+5840 shot dn2.bmp
+7210 shot dn3.bmp
+8580 shot dn4.bmp
+9950 shot dn5.bmp
+11320 shot dn6.bmp
+12690 shot dn7.bmp
+14060 shot dn8.bmp
+15430 shot dn9.bmp
+16000 move 300 5
+17370 shot up1.bmp
+18740 shot up2.bmp
+20110 shot up3.bmp
+21480 shot up4.bmp
+22850 shot up5.bmp
+24220 shot up6.bmp
+25590 shot up7.bmp
+26960 shot up8.bmp
+28330 shot up9.bmp
+29000 quit

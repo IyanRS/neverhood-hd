@@ -1,0 +1,13 @@
+0 start 0x81293110 11 0
+3000 shot stairs_3000.bmp
+5500 shot stairs_5500.bmp
+8000 shot stairs_8000.bmp
+10500 shot stairs_10500.bmp
+13000 shot stairs_13000.bmp
+15500 shot stairs_15500.bmp
+18000 shot stairs_18000.bmp
+20500 shot stairs_20500.bmp
+23000 shot stairs_23000.bmp
+25500 shot stairs_25500.bmp
+28000 shot stairs_28000.bmp
+30000 quit

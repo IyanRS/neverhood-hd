@@ -1,0 +1,24 @@
+0 start 0x03294419 0 0
+3000 key 27
+5000 click 90 270
+7000 shot m1.bmp
+7200 key 107
+7500 key 108
+7800 key 97
+8100 key 121
+9000 shot m2.bmp
+9300 click 556 130
+12000 key 27
+14000 click 90 270
+16000 shot m3.bmp
+16200 key 107
+16500 key 108
+16800 key 97
+17100 key 121
+17500 click 556 130
+20000 shot m4.bmp
+21000 key 27
+23000 key 27
+25000 click 80 205
+28000 shot m5.bmp
+28300 quit

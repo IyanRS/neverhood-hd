@@ -1,0 +1,11 @@
+0 start 0x81293110 7 0
+3000 shot robotin_3000.bmp
+5500 shot robotin_5500.bmp
+8000 shot robotin_8000.bmp
+10500 shot robotin_10500.bmp
+13000 shot robotin_13000.bmp
+15500 shot robotin_15500.bmp
+18000 shot robotin_18000.bmp
+20500 shot robotin_20500.bmp
+23000 shot robotin_23000.bmp
+25000 quit

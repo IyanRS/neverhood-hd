@@ -1,0 +1,10 @@
+1500 shot copyright.bmp
+6000 key 32
+8000 shot dreamworks.bmp
+12000 key 32
+14500 shot team.bmp
+18000 key 32
+22000 shot intro1.bmp
+32000 shot intro2.bmp
+45000 shot intro3.bmp
+46000 quit

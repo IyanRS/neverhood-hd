@@ -1,0 +1,5 @@
+0 start 0x0002C818 7 0
+5000 shot c17a.bmp
+15000 shot c17b.bmp
+40000 shot c17c.bmp
+41000 quit

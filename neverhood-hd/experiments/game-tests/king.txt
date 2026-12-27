@@ -1,0 +1,26 @@
+0 start 0x0061C090 16 0
+55000 click 140 150
+60000 shot king_60000.bmp
+73000 shot king_73000.bmp
+86000 shot king_86000.bmp
+99000 shot king_99000.bmp
+112000 shot king_112000.bmp
+125000 shot king_125000.bmp
+138000 shot king_138000.bmp
+151000 shot king_151000.bmp
+164000 shot king_164000.bmp
+177000 shot king_177000.bmp
+190000 shot king_190000.bmp
+203000 shot king_203000.bmp
+216000 shot king_216000.bmp
+229000 shot king_229000.bmp
+242000 shot king_242000.bmp
+255000 shot king_255000.bmp
+268000 shot king_268000.bmp
+281000 shot king_281000.bmp
+294000 shot king_294000.bmp
+307000 shot king_307000.bmp
+320000 shot king_320000.bmp
+333000 shot king_333000.bmp
+346000 shot king_346000.bmp
+350000 quit

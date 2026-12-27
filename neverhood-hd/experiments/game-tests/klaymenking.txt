@@ -1,0 +1,28 @@
+0 start 0x0061C090 16 0
+3000 shot klaymenking_3000.bmp
+7000 shot klaymenking_7000.bmp
+11000 shot klaymenking_11000.bmp
+15000 shot klaymenking_15000.bmp
+19000 shot klaymenking_19000.bmp
+23000 shot klaymenking_23000.bmp
+27000 shot klaymenking_27000.bmp
+31000 shot klaymenking_31000.bmp
+35000 shot klaymenking_35000.bmp
+39000 shot klaymenking_39000.bmp
+43000 shot klaymenking_43000.bmp
+47000 shot klaymenking_47000.bmp
+51000 shot klaymenking_51000.bmp
+55000 shot klaymenking_55000.bmp
+59000 shot klaymenking_59000.bmp
+62000 click 350 280
+63000 shot klaymenking_63000.bmp
+67000 shot klaymenking_67000.bmp
+71000 shot klaymenking_71000.bmp
+75000 shot klaymenking_75000.bmp
+79000 shot klaymenking_79000.bmp
+83000 shot klaymenking_83000.bmp
+87000 shot klaymenking_87000.bmp
+91000 shot klaymenking_91000.bmp
+95000 shot klaymenking_95000.bmp
+99000 shot klaymenking_99000.bmp
+100000 quit

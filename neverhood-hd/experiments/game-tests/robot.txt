@@ -1,0 +1,27 @@
+0 start 0x0002C818 6 0
+5000 shot robot_5000.bmp
+21000 shot robot_21000.bmp
+37000 shot robot_37000.bmp
+53000 shot robot_53000.bmp
+69000 shot robot_69000.bmp
+85000 shot robot_85000.bmp
+101000 shot robot_101000.bmp
+117000 shot robot_117000.bmp
+133000 shot robot_133000.bmp
+149000 shot robot_149000.bmp
+165000 shot robot_165000.bmp
+181000 shot robot_181000.bmp
+197000 shot robot_197000.bmp
+213000 shot robot_213000.bmp
+229000 shot robot_229000.bmp
+245000 shot robot_245000.bmp
+261000 shot robot_261000.bmp
+277000 shot robot_277000.bmp
+293000 shot robot_293000.bmp
+309000 shot robot_309000.bmp
+325000 shot robot_325000.bmp
+341000 shot robot_341000.bmp
+357000 shot robot_357000.bmp
+373000 shot robot_373000.bmp
+389000 shot robot_389000.bmp
+405000 quit

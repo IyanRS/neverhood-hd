@@ -1,0 +1,20 @@
+0 start 0x0002C818 7 0
+3000 shot seven_3000.bmp
+7000 shot seven_7000.bmp
+11000 shot seven_11000.bmp
+15000 shot seven_15000.bmp
+19000 shot seven_19000.bmp
+23000 shot seven_23000.bmp
+27000 shot seven_27000.bmp
+31000 shot seven_31000.bmp
+35000 shot seven_35000.bmp
+39000 shot seven_39000.bmp
+43000 shot seven_43000.bmp
+47000 shot seven_47000.bmp
+51000 shot seven_51000.bmp
+55000 shot seven_55000.bmp
+59000 shot seven_59000.bmp
+63000 shot seven_63000.bmp
+67000 shot seven_67000.bmp
+71000 shot seven_71000.bmp
+75000 quit

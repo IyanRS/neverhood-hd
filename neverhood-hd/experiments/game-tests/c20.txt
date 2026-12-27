@@ -1,0 +1,5 @@
+0 start 0x08250000 2 0
+5000 shot c20a.bmp
+15000 shot c20b.bmp
+40000 shot c20c.bmp
+41000 quit

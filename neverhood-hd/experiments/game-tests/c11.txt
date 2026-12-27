@@ -1,0 +1,5 @@
+0 start 0x0002C818 6 0
+5000 shot c11a.bmp
+15000 shot c11b.bmp
+40000 shot c11c.bmp
+41000 quit

@@ -1,0 +1,7 @@
+0 start 0x00478311 2 0
+4000 shot e4000.bmp
+8000 shot e8000.bmp
+12700 shot e12700.bmp
+16000 shot e16000.bmp
+19000 shot e19000.bmp
+20500 quit

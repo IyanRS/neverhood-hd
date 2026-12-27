@@ -1,0 +1,18 @@
+6000 key 32
+12000 key 32
+20000 shot intro_20000.bmp
+26000 shot intro_26000.bmp
+30000 shot intro_30000.bmp
+34000 shot intro_34000.bmp
+42000 shot intro_42000.bmp
+50000 shot intro_50000.bmp
+58000 shot intro_58000.bmp
+66000 shot intro_66000.bmp
+69400 shot intro_69400.bmp
+69900 shot intro_69900.bmp
+70400 shot intro_70400.bmp
+71300 shot intro_71300.bmp
+76000 shot intro_76000.bmp
+81000 shot intro_81000.bmp
+88000 shot after.bmp
+89000 quit

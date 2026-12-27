@@ -4,7 +4,7 @@ Work in progress, kept on the `experiments` branch. Nothing here is needed to pl
 files, no upscaled art and no screenshots here, and none may be added.
 
 - `models/`: checkpoints that aren't published on the `hd` branch, with the judge networks (`.judge`) to continue training.
-- `video/`: a model that combines neighboring frames of the videos.
+- `video/`: a model that combines neighboring frames of the videos, and how the cutscenes are finished with it.
 - `creases/`: invented clay creases for calm walls. **Rejected**, see below.
 - `tests/`: small scripts to measure and compare models. Quick and dense, not meant to be pretty.
 - `game-tests/`: plays the game without a window from scripts and compares the pictures, see `game-tests/play.py`.
@@ -23,7 +23,8 @@ with the game's art.
 | `d3.pth` | Characters, before their joints were fixed | Draws a line at the knee |
 | `e2.pth` | Rooms, free to make up texture (`--free`), with 3D rooms | Rejected: faint grain, more specks |
 | `big1.pth` | 96 instead of 64 channels | Better scores, looks the same, slower |
-| `m2.pth` | Combines frames of videos | Best for videos |
+| `m2.pth` | Combines frames of videos | Replaced by m3 |
+| `m3.pth` | The same, on top of d6 | Best for videos |
 | `l1.pth` | Lights the invented creases | Rejected |
 
 To use d6 and d5 together, convert both into one folder. `bake.py` uses `NAME-characters` for characters if it's there:
@@ -75,12 +76,41 @@ model gets 10 neighbors, aligned and drawn into a 4x finer grid, with a map of h
 - `m2`: 35.28 dB instead of 34.60 for single frames with a filter against flicker. On 12 real walks 55% less flicker and 11%
   more fine detail than single frames, without visible ghosting.
 - `m3`: trained for 90 minutes on top of the newer room model (`d6`). 34.85 dB instead of 34.69 for `m2` on another set
-  of clips, but no visible difference on real walks. More training doesn't seem to help.
+  of clips, but no visible difference on real walks. More training doesn't seem to help. It is much better than single frames in
+  the cutscenes, where single frames give invented curls.
 - `../tools/tracking.py` replaces `track.py`: about 0.1 to 0.2 s per frame on one core instead of several seconds, and the result
   looks the same. `../tools/video.py` uses it for the filter against flicker and upscales whole videos, about 55 ms per frame.
 
+### Finishing the cutscenes
+
+`m3` alone leaves flicker and uneven outlines. 16 cutscenes were made like this, from the original video to the game's `.avi`:
+
+1. `m3video.py HASH` runs `m3` and writes `png/`, about 0.2 s per frame.
+2. `gpu.py HASH` does the rest on the graphics card, about 20 frames/s with 1-2 GB of its memory. `finish.py` is the same on the
+   processor, about 5 times slower.
+   - It averages up to 15 frames in each direction where they look alike. That takes the dither away.
+   - The average goes through the model for single pictures. Strong outlines come from there, surfaces from `m3`.
+   - What stands still in the original keeps its HD picture (`intro/carry.py`), and only its light is adjusted.
+3. `pack.py HASH FOLDER OUT.avi` makes the video for the game.
+
+`redo.sh` runs the second step and the measurements for several videos and makes videos with both versions beside each other.
+The logo of the intro moves as one piece, so its picture is moved along with it: `intro/rigid.py` finds the movement, and
+`intro/redo.py` finishes the video. The folders are fixed: `~/Projects/neverhood-hd` with `repo` (this repository), `original`
+(the game), `game-all` (the game with HD art) and `cutscenes` (everything made here), and `~/Projects/neverhood-train/venv` for
+Python with PyTorch and OpenCV.
+
+What was learned:
+- Measure flicker along the movement (`vcheck.py`). Plain differences between frames mislead when something moves.
+- Look at faces and outlines too. The first version had good numbers, and jagged eyes and mouths.
+- Read both versions in the same way. OpenCV's `VideoCapture` changes the colors a little, enough to look like an improvement.
+- Lining up frames only helps where the camera really moves. Anywhere else it follows the noise.
+- Holding a picture still needs a way to let go: old marks and a line at the edge of the screen added up (`left.py` finds them).
+  Letting go too early brings the flicker back.
+- `cudnn.benchmark` makes this almost twice as slow, because the number of pictures per batch changes all the time.
+- The upscaler for players mirrors the picture past its edges. Any other border changes the last pixels a lot.
+
 Next steps:
-1. A fast program for players which runs the model that combines frames. It needs the tracking of 5 frames in each direction.
+1. A fast program for players which does this without PyTorch. `m3` needs the tracking of 5 frames in each direction.
 
 ## Other ideas
 
@@ -114,3 +144,5 @@ with GCC, and realesrgan-ncnn-vulkan has a Linux version. Its art was identical 
 For the hidden play tests, build a second program with `--backend=null` added and start it with `game-tests/play.py`. It
 simulates the time, so 81 seconds of play take about 5, and two runs of the same game give the same pictures. On Windows
 the tests run at normal speed, and Klaymen's pose differs a little from run to run.
+
+`game-tests/which.py` finds out which frame of a video each picture shows, and whether it is the new version or the old one.

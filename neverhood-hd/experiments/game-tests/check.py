@@ -1,0 +1,3 @@
+"""Compares pictures from the game with the finished frames of a video: check.py PICTURES HASH FOLDER"""
+import cv2,sys,os,glob,re,numpy as np; R=os.path.expanduser('~/Projects/neverhood-hd/'); p,h,d=sys.argv[1:4]; N=[cv2.resize(cv2.imread(f),(320,240),interpolation=3).astype(np.float32) for f in sorted(glob.glob(f'{R}cutscenes/{h}/{d}/*.jpg'))]
+for f in sorted(glob.glob(p+'/**/*.bmp',recursive=True),key=lambda f:int(re.sub(r'\D','',os.path.basename(f)))): q=cv2.resize(cv2.imread(f),(320,240),interpolation=3).astype(np.float32); e=[np.abs(q-n).mean() for n in N]; print(h,os.path.basename(f),'frame',int(np.argmin(e)),'difference',round(float(min(e)),2))

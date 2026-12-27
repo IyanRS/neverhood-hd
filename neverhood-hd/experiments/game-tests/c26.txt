@@ -1,0 +1,5 @@
+0 start 0x40271018 7 0
+5000 shot c26a.bmp
+15000 shot c26b.bmp
+40000 shot c26c.bmp
+41000 quit
