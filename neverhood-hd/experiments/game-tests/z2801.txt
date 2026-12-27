@@ -1,0 +1,4 @@
+0 start 0x64210814 0 0
+3000 shot z2801a.bmp
+5000 shot z2801b.bmp
+5500 quit

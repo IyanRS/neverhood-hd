@@ -1,0 +1,6 @@
+0 start 0x00478311 0 0 0x000CF819 1 0x20A0C516 1
+1500 shot fuse_1.bmp
+1600 shot fuse_2.bmp
+1700 shot fuse_3.bmp
+1800 shot fuse_4.bmp
+2200 quit

@@ -1,0 +1,4 @@
+0 start 0x81293110 10 0
+3000 shot z3011a.bmp
+5000 shot z3011b.bmp
+5500 quit

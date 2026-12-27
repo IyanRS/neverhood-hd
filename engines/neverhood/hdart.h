@@ -101,6 +101,8 @@ protected:
 	const RefPalette &getRefPalette(uint index);
 	HdImagePtr createCanvas(const Graphics::Surface &surface, uint palette) const;
 	void trimCache();
+	static bool isUnchanged(const RefPalette &ref, const Graphics::Surface &surface, int x, int y);
+	bool blitShadow(const RenderItem &item, const Common::Rect &rect);
 	bool isShadow(uint32 color, const RefPalette &ref) const;
 	uint32 recolor(uint32 color, const RefPalette &ref, const Graphics::Surface &surface, int x, int y) const;
 	byte findNearestIndex(const Graphics::Surface &surface, int x, int y) const;

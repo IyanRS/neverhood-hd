@@ -1,0 +1,4 @@
+0 start 0x81293110 8 0
+2000 shot arrows_1.bmp
+4000 shot arrows_2.bmp
+4500 quit

@@ -1,0 +1,41 @@
+0 start 0x03294419 0 0 0xD217189D 1
+2500 click 560 420
+9500 click 400 430
+7000 shot peek_01.bmp
+7125 shot peek_02.bmp
+7250 shot peek_03.bmp
+7375 shot peek_04.bmp
+7500 shot peek_05.bmp
+7625 shot peek_06.bmp
+7750 shot peek_07.bmp
+7875 shot peek_08.bmp
+8000 shot peek_09.bmp
+8125 shot peek_10.bmp
+8250 shot peek_11.bmp
+8375 shot peek_12.bmp
+8500 shot peek_13.bmp
+8625 shot peek_14.bmp
+8750 shot peek_15.bmp
+8875 shot peek_16.bmp
+9000 shot peek_17.bmp
+9125 shot peek_18.bmp
+9250 shot peek_19.bmp
+9375 shot peek_20.bmp
+9500 shot peek_21.bmp
+9625 shot peek_22.bmp
+9750 shot peek_23.bmp
+9875 shot peek_24.bmp
+10000 shot peek_25.bmp
+10125 shot peek_26.bmp
+10250 shot peek_27.bmp
+10375 shot peek_28.bmp
+10500 shot peek_29.bmp
+10625 shot peek_30.bmp
+10750 shot peek_31.bmp
+10875 shot peek_32.bmp
+11000 shot peek_33.bmp
+11125 shot peek_34.bmp
+11250 shot peek_35.bmp
+11375 shot peek_36.bmp
+11500 shot peek_37.bmp
+12000 quit

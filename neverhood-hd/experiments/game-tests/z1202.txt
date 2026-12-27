@@ -1,0 +1,4 @@
+0 start 0x00478311 1 0
+3000 shot z1202a.bmp
+5000 shot z1202b.bmp
+5500 quit

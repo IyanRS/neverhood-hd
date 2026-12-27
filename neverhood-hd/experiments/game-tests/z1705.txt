@@ -1,0 +1,4 @@
+0 start 0x04212331 4 0
+3000 shot z1705a.bmp
+5000 shot z1705b.bmp
+5500 quit

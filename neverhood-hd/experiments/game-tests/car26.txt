@@ -1,0 +1,5 @@
+0 start 0x42212411 26 0
+2000 shot car26_0_a.bmp
+2200 click 320 400
+3600 shot car26_0_b.bmp
+3700 quit

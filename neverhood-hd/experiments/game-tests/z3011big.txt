@@ -1,0 +1,6 @@
+0 start 0x81293110 10 0
+1500 click 323 420
+3200 shot z3011big.bmp
+6500 click 323 420
+8200 shot z3011big2.bmp
+8300 quit

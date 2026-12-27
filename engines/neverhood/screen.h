@@ -44,7 +44,7 @@ struct RenderItem {
 	byte _version;
 	bool _refresh;
 	byte _alphaColor;
-	HdBinding _hd;
+	HdBinding _hd, _shadowHd;
 	bool operator==(const RenderItem &second) const {
 		return
 			_surface == second._surface &&

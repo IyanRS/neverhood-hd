@@ -1,0 +1,4 @@
+0 start 0x64210814 2 0
+3000 shot z2803a.bmp
+5000 shot z2803b.bmp
+5500 quit

@@ -1,0 +1,4 @@
+0 start 0x01A008D8 8 0
+3000 shot z1609a.bmp
+5000 shot z1609b.bmp
+5500 quit

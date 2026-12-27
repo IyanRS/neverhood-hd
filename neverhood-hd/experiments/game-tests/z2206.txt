@@ -1,0 +1,4 @@
+0 start 0x11391412 5 0
+3000 shot z2206a.bmp
+5000 shot z2206b.bmp
+5500 quit

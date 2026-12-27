@@ -322,12 +322,66 @@ void HdArt::copyRect(const Graphics::Surface &dest, const Graphics::Surface &sou
 	}
 }
 
+bool HdArt::isUnchanged(const RefPalette &ref, const Graphics::Surface &surface, int x, int y) {
+	// Whether an original pixel and the ones around it still have the colors the art was made with
+	for (int nearY = MAX(y - 1, 0); nearY <= MIN(y + 1, surface.h - 1); nearY++) {
+		const byte *row = (const byte *)surface.getBasePtr(0, nearY);
+		for (int nearX = MAX(x - 1, 0); nearX <= MIN(x + 1, surface.w - 1); nearX++) {
+			const int16 *delta = ref._delta[row[nearX]];
+			if (delta[0] || delta[1] || delta[2])
+				return false;
+		}
+	}
+	return true;
+}
+
+bool HdArt::blitShadow(const RenderItem &item, const Common::Rect &rect) {
+	// The surface is the shape of the shadow, the shadow surface has the whole room in the shade
+	const HdImage *shape = item._hd._image.get(), *room = item._shadowHd._image.get();
+	if (!shape || !room || shape->_isVideo || room->_isVideo || item._shadowHd._flipX || item._shadowHd._flipY)
+		return false;
+	const Common::Rect area(rect.left * kHdScale, rect.top * kHdScale, rect.right * kHdScale, rect.bottom * kHdScale);
+	if (area.right > room->_surface.w || area.bottom > room->_surface.h)
+		return false;
+
+	const RefPalette &ref = getRefPalette(room->_palette);
+	const int offsetX = (item._srcX - item._destX) * kHdScale, offsetY = (item._srcY - item._destY) * kHdScale;
+	for (int y = area.top; y < area.bottom; y++) {
+		const int shapeY = item._hd._flipY ? shape->_surface.h - 1 - y - offsetY : y + offsetY;
+		if (shapeY < 0 || shapeY >= shape->_surface.h)
+			continue;
+		const uint32 *alphas = (const uint32 *)shape->_surface.getBasePtr(0, shapeY);
+		const uint32 *source = (const uint32 *)room->_surface.getBasePtr(0, y);
+		uint32 *dest = (uint32 *)_screen.getBasePtr(0, y);
+		bool isExact = true;
+		for (int x = area.left; x < area.right; x++) {
+			if (ref._hasDelta && x % kHdScale == 0) // The area begins at an original pixel
+				isExact = isUnchanged(ref, *item._shadowSurface, x / kHdScale, y / kHdScale);
+			const int shapeX = item._hd._flipX ? shape->_surface.w - 1 - x - offsetX : x + offsetX;
+			if (shapeX < 0 || shapeX >= shape->_surface.w)
+				continue;
+			const uint32 alpha = alphas[shapeX] >> 24;
+			if (alpha == 0)
+				continue;
+			const uint32 color = isExact ? source[x] : recolor(source[x], ref, *item._shadowSurface, x, y);
+			uint32 mixed = 0xFF000000;
+			for (int shift = 0; shift < 24; shift += 8)
+				mixed |= ((((color >> shift) & 0xFF) * alpha + ((dest[x] >> shift) & 0xFF) * (255 - alpha)) / 255) << shift;
+			dest[x] = mixed;
+		}
+	}
+	return true;
+}
+
 void HdArt::blit(const RenderItem &item, const Common::Rect &clipRect) {
 	const int x0 = MAX<int>(clipRect.left, item._destX);
 	const int y0 = MAX<int>(clipRect.top, item._destY);
 	const int x1 = MIN<int>(clipRect.right, item._destX + item._width);
 	const int y1 = MIN<int>(clipRect.bottom, item._destY + item._height);
 	if (x1 <= x0 || y1 <= y0)
+		return;
+
+	if (item._shadowSurface && blitShadow(item, Common::Rect(x0, y0, x1, y1)))
 		return;
 
 	const HdImage *image = item._shadowSurface ? nullptr : item._hd._image.get();

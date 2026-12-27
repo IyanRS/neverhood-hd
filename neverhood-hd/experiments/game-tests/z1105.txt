@@ -1,0 +1,4 @@
+0 start 0x0002C818 4 0
+3000 shot z1105a.bmp
+5000 shot z1105b.bmp
+5500 quit

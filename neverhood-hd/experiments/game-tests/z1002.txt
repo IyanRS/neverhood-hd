@@ -1,0 +1,4 @@
+0 start 0x03294419 1 0
+3000 shot z1002a.bmp
+5000 shot z1002b.bmp
+5500 quit

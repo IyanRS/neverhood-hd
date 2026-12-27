@@ -441,6 +441,8 @@ void Screen::queueBlit(const Graphics::Surface *surface, int16 destX, int16 dest
 	renderItem._version = version;
 	renderItem._alphaColor = alphaColor;
 	renderItem._hd = _hdArt.getBinding(surface);
+	if (shadowSurface)
+		renderItem._shadowHd = _hdArt.getBinding(shadowSurface);
 	_renderQueue->push_back(renderItem);
 
 }
