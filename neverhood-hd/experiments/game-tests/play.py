@@ -15,6 +15,7 @@ import argparse, os, struct, subprocess, sys, time
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.path.abspath(os.path.join(HERE, '..', '..', '..', 'dists', 'engine-data'))  # has neverhood.dat
 SETTINGS = """[scummvm]
 gui_theme=builtin
 
@@ -24,6 +25,7 @@ engineid=neverhood
 platform=windows
 language=en
 path={game}
+extrapath={data}
 savepath={saves}
 """
 
@@ -68,7 +70,7 @@ def start(name, a):
     for shot in shots:
         if os.path.exists(os.path.join(a.out, shot)):
             os.remove(os.path.join(a.out, shot))
-    settings = SETTINGS.format(game=a.game, saves=saves) + (f'hd_art={a.art}\n' if a.art else '')
+    settings = SETTINGS.format(game=a.game, data=DATA, saves=saves) + (f'hd_art={a.art}\n' if a.art else '')
     open(os.path.join(work, 'script.txt'), 'w').write(script)
     open(os.path.join(work, 'settings.ini'), 'w').write(settings)
     if place:
