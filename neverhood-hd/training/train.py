@@ -19,7 +19,7 @@ from torch.utils.data import DataLoader, IterableDataset, get_worker_info
 from torchvision.models import VGG19_Weights, vgg19
 
 from network import Discriminator, load_compact
-from scenes import CLAY_COLORS, degrade, degrade_cutout, smudges
+from scenes import CLAY_COLORS, darker, degrade, degrade_cutout, smudges
 
 SIZE = 256
 TEST_SCENES = 64
@@ -40,6 +40,8 @@ def cut_figure(path, r):
     if r.random() < 0.5:
         part = part[:, ::-1]
     full, mask = part[..., 2::-1].copy(), part[..., 3].astype(np.float32) / 255
+    if r.random() < 0.7:
+        full = darker(full, r)
     small, again = (to_tensor(degrade_cutout(full, mask, r)) for _ in range(2))
     return small, again, to_tensor(full), torch.from_numpy(mask.copy())[None]
 
@@ -50,14 +52,16 @@ class Pairs(IterableDataset):
     Mostly rendered scenes and figures, and film tiles if there are any, with some textures and photos.
     With only_clay there are no films, which are a bit soft, and no photos of other things."""
 
-    def __init__(self, data, only_clay=False, out_of_focus=0.4, sculpted=0.0):
+    def __init__(self, data, only_clay=False, out_of_focus=0.4, sculpted=0.0, characters=0.0, cutouts=0.4, rooms=0.0):
         self.scenes = sorted(glob.glob(f'{data}/scenes/*.png'))[TEST_SCENES:]
         self.figures = sorted(glob.glob(f'{data}/figures/*.png'))[TEST_SCENES:]
+        self.characters, self.acting = sorted(glob.glob(f'{data}/characters/*.png'))[TEST_SCENES:], characters  # See characters.py
         self.textures = glob.glob(f'{data}/ph/*_diff.*') + glob.glob(f'{data}/acg/*_Color.jpg')
         self.photos = glob.glob(f'{data}/wm/*.jpg')
         self.films = glob.glob(f'{data}/films/*.png')  # Tiles from claymation films, see films.py
-        self.out_of_focus = out_of_focus
+        self.out_of_focus, self.cutouts = out_of_focus, cutouts
         self.sculpted, self.share = sorted(glob.glob(f'{data}/sculpted/*.png'))[TEST_SCENES:], sculpted  # See sculpt.py
+        self.rooms, self.corners = sorted(glob.glob(f'{data}/rooms/*.png'))[TEST_SCENES:], rooms  # See rooms.py
         if only_clay:
             self.textures, self.photos, self.films = glob.glob(f'{data}/acg/Clay*_Color.jpg'), [], []
 
@@ -73,8 +77,9 @@ class Pairs(IterableDataset):
         r = random.Random(time.time_ns() + get_worker_info().id * 7919)
         loaded = []  # Photos are large, so each one is used several times
         while True:
-            if self.figures and r.random() < 0.4:
-                yield cut_figure(r.choice(self.figures), r)
+            if self.figures and r.random() < self.cutouts:
+                acting = self.characters and r.random() < self.acting
+                yield cut_figure(r.choice(self.characters if acting else self.figures), r)
                 continue
             kind = r.random()
             photo = kind < 0.12 and bool(self.textures or self.photos)
@@ -88,8 +93,12 @@ class Pairs(IterableDataset):
                     loaded = [i for i in loaded if i is not None]
                     continue
             else:
-                sculpted = not film and self.sculpted and r.random() < self.share
-                image = cv2.imread(r.choice(self.films if film else self.sculpted if sculpted else self.scenes))[..., ::-1]
+                paths = self.films if film else self.scenes
+                if not film and self.rooms and r.random() < self.corners:
+                    paths = self.rooms
+                elif not film and self.sculpted and r.random() < self.share:
+                    paths = self.sculpted
+                image = cv2.imread(r.choice(paths))[..., ::-1]
             y, x = r.randint(0, image.shape[0] - SIZE), r.randint(0, image.shape[1] - SIZE)
             image = image[y:y + SIZE, x:x + SIZE]
             if r.random() < 0.5:
@@ -142,6 +151,19 @@ class Perceptual(torch.nn.Module):
         pairs = zip(self.WEIGHTS.values(), self.features(a), self.features(b))
         return sum(weight * F.l1_loss(x, y) for weight, x, y in pairs)
 
+    def texture(self, a, b):
+        """Returns the normal difference, and how much the kind and amount of texture differs in every small area. For the
+        second one it doesn't matter where exactly a crease is."""
+        exact, kind = 0, 0
+        for (layer, weight), x, y in zip(self.WEIGHTS.items(), self.features(a), self.features(b)):
+            exact = exact + weight * F.l1_loss(x, y)
+            size = {2: 24, 7: 12, 16: 6, 25: 3}[layer]
+            x, y = x.float(), y.float()
+            means = [F.avg_pool2d(v, size, size // 2 or 1) for v in (x, y)]
+            spreads = [(F.avg_pool2d(v * v, size, size // 2 or 1) - m * m).clamp(min=1e-4).sqrt() for v, m in zip((x, y), means)]
+            kind = kind + weight * (F.l1_loss(*means) + F.l1_loss(*spreads))
+        return exact, kind
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -155,6 +177,10 @@ def main():
     parser.add_argument('--only-clay', action='store_true', help='without films and photos, for a judge which only knows clay')
     parser.add_argument('--out-of-focus', type=float, default=0.4, help='how many pictures are blurred a lot')
     parser.add_argument('--sculpted', type=float, default=0, help='how many of the scenes come from sculpt.py')
+    parser.add_argument('--characters', type=float, default=0, help='how many of the cut-outs come from characters.py')
+    parser.add_argument('--cutouts', type=float, default=0.4, help='how many pictures are figures which are cut out')
+    parser.add_argument('--rooms', type=float, default=0, help='how many of the scenes come from rooms.py')
+    parser.add_argument('--free', type=float, default=0, help='0.8 lets the model make up fine texture, 0 punishes it')
     parser.add_argument('--rate', type=float, default=2e-4, help='learning rate')
     parser.add_argument('--batch', type=int, default=16)
     parser.add_argument('--workers', type=int, default=9)
@@ -171,13 +197,14 @@ def main():
             judge.load_state_dict(torch.load(args.start + '.judge', weights_only=True))
         judge_optimizer = torch.optim.AdamW(judge.parameters(), 1e-4, betas=(0.9, 0.99))
 
-    r, tests = random.Random(1), {'scenes': [], 'sculpted': [], 'cut-outs': []}
-    paths = [(kind, path) for kind in ('scenes', 'sculpted') for path in sorted(glob.glob(f'{args.data}/{kind}/*.png'))[:TEST_SCENES]]
+    r, tests = random.Random(1), {'scenes': [], 'sculpted': [], 'rooms': [], 'cut-outs': [], 'characters': []}
+    paths = [(kind, path) for kind in ('scenes', 'sculpted', 'rooms') for path in sorted(glob.glob(f'{args.data}/{kind}/*.png'))[:TEST_SCENES]]
     for kind, path in paths:
         image = cv2.imread(path)[:SIZE, :SIZE, ::-1].copy()
         tests[kind].append((*(to_tensor(degrade(image, r)) for _ in range(2)), to_tensor(image), torch.ones(1, SIZE, SIZE)))
-    for path in sorted(glob.glob(f'{args.data}/figures/*.png'))[:TEST_SCENES]:
-        tests['cut-outs'].append(cut_figure(path, r))
+    for kind, folder in (('cut-outs', 'figures'), ('characters', 'characters')):
+        for path in sorted(glob.glob(f'{args.data}/{folder}/*.png'))[:TEST_SCENES]:
+            tests[kind].append(cut_figure(path, r))
     tests = {name: [torch.stack(images) for images in zip(*test)] for name, test in tests.items() if test}
 
     @torch.no_grad()
@@ -207,7 +234,7 @@ def main():
 
     print('Start:', score(), flush=True)
     start = last = None
-    loader = DataLoader(Pairs(args.data, args.only_clay, args.out_of_focus, args.sculpted), args.batch,
+    loader = DataLoader(Pairs(args.data, args.only_clay, args.out_of_focus, args.sculpted, args.characters, args.cutouts, args.rooms), args.batch,
                         num_workers=args.workers, pin_memory=True, prefetch_factor=4)
     for step, (small, again, full, mask) in enumerate(loader):
         if start is None:  # The workers need a while to start, don't count that
@@ -221,7 +248,13 @@ def main():
         with torch.amp.autocast('cuda'):
             # What's outside of a cut-out doesn't matter
             result = model(small) * mask + full * (1 - mask)
-            loss = F.l1_loss(result, full) + args.perceptual * perceptual(result, full)
+            if args.free:
+                # The original must stay the same at its own size, but finer texture only has to be of the same kind
+                exact, kind = perceptual.texture(result, full)
+                loss = (1 - args.free) * (F.l1_loss(result, full) + args.perceptual * exact)
+                loss = loss + args.free * (F.l1_loss(F.avg_pool2d(result, 4), F.avg_pool2d(full, 4)) + 2 * args.perceptual * kind)
+            else:
+                loss = F.l1_loss(result, full) + args.perceptual * perceptual(result, full)
             if args.steady:
                 loss = loss + args.steady * F.l1_loss(result, model(again) * mask + full * (1 - mask))
             if args.adversarial:

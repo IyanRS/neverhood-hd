@@ -25,6 +25,7 @@
 #include "video/smk_decoder.h"
 #include "neverhood/neverhood.h"
 #include "neverhood/entity.h"
+#include "neverhood/hdvideo.h"
 #include "neverhood/subtitles.h"
 
 namespace Neverhood {
@@ -82,6 +83,8 @@ protected:
 	bool _smackerFirst;
 	bool _doubleSurface;
 	Common::SeekableReadStream *_stream;
+	Common::ScopedPtr<HdVideo> _hdVideo;
+	const Graphics::Surface *_hdBoundFrame;
 	bool _keepLastFrame;
 	bool _videoDone;
 	bool _paused;

@@ -1,9 +1,12 @@
 # Never commit anything made from the game's files
 /hd/
 /work/
+/work-video/
 /saves/
 *.blb
 *.hdz
+*.avi
+*.smk
 *.smk
 *.png
 *.bmp

@@ -177,6 +177,50 @@ def holes(height, n, r):
     return height
 
 
+def skin(maps, n, r):
+    """The surface of clay which was pressed on and smeared with the fingers: small curved flaps and creases which mostly
+    follow the hand, soft lumps, drag marks and a bit of grit. No part of it is completely smooth."""
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    height = np.zeros((n, n), np.float32)
+    flow = noise(n, n / r.uniform(1, 3.5), r) * r.uniform(0.3, 1.2) + r.uniform(0, 2 * np.pi)
+    busy = np.clip(noise(n, n / r.uniform(2, 6), r) * 0.5 + r.uniform(0.35, 0.9), 0.12, 1.2)
+    size, messy = r.uniform(0.7, 1.5), r.uniform(0.15, 0.9)
+    for _ in range(int(n * n / r.uniform(500, 2200) / size ** 2)):
+        x, y = r.randrange(n), r.randrange(n)
+        if r.random() > busy[y, x]:
+            continue
+        long, wide = r.uniform(4, 15) * size * r.choice([1, 1, 1, 2]), r.uniform(1.6, 9) * size
+        angle, bend = flow[y, x] + r.gauss(0, messy), r.gauss(0, 0.25) / long
+        reach = int(long * 1.6 + wide * 2)
+        part = np.s_[max(0, y - reach):y + reach, max(0, x - reach):x + reach]
+        dx, dy = xx[part] - x, yy[part] - y
+        u = dx * np.cos(angle) + dy * np.sin(angle)
+        v = dy * np.cos(angle) - dx * np.sin(angle) - bend * u * u
+        ends = np.exp(-(u / long) ** 2)
+        # One side is a crisp step, the other one goes down slowly
+        crisp = r.uniform(0.5, 1.6)
+        flap = np.where(v > 0, np.exp(-np.maximum(v, 0) / wide), np.exp(-(v / crisp) ** 2))
+        height[part] += flap * ends * r.uniform(0.25, 1.3) * size * r.choice([1, 1, 1, -0.7])
+    height = height * r.uniform(1, 2)
+    height += noise(n, r.uniform(9, 22), r) * r.uniform(0.2, 1.1) * (0.4 + busy)
+    height += surface(maps, n, r) * r.uniform(0.1, 0.6)
+    if r.random() < 0.25:
+        # Smeared: the same grit, dragged along
+        grit = np.random.RandomState(r.randint(0, 2 ** 31 - 1)).randn(n, n).astype(np.float32)
+        turn = cv2.getRotationMatrix2D((n / 2, n / 2), r.uniform(0, 180), 1)
+        grit = cv2.warpAffine(cv2.GaussianBlur(grit, (0, 0), r.uniform(6, 25), sigmaY=r.uniform(0.9, 2.2)), turn, (n, n), borderMode=cv2.BORDER_REFLECT)
+        height += grit / grit.std() * r.uniform(0.1, 0.3) * busy
+    steep = np.hypot(cv2.Sobel(height, cv2.CV_32F, 1, 0), cv2.Sobel(height, cv2.CV_32F, 0, 1)) / 8
+    return height / np.sqrt((steep ** 2).mean()) * r.uniform(0.09, 0.28)
+
+
+def fine_part(texture, n):
+    """What the small picture can't show of a skin, as one byte per pixel at the final size n. 128 is flat."""
+    scale = texture.shape[0] / n
+    texture = cv2.resize(texture.astype(np.float32), (n, n), interpolation=cv2.INTER_AREA) / scale
+    return np.clip((texture - blur(texture, 5)) * 40 + 128, 0, 255).round().astype(np.uint8)
+
+
 def cast_shadow(height, direction, slope, softness):
     """How much of the first light reaches every pixel, going towards it in small steps."""
     n, blocked = height.shape[0], np.full(height.shape, -99, np.float32)
@@ -189,8 +233,8 @@ def cast_shadow(height, direction, slope, softness):
     return 1 - np.clip(blocked, 0, 1)
 
 
-def render(maps, n, r):
-    """Returns a picture of sculpted clay as RGB."""
+def render(maps, n, r, skinned=0.0, want_skin=False):
+    """Returns a picture of sculpted clay as RGB, and its skin if wanted."""
     def clay():
         color = np.array(r.choice(CLAY_COLORS), np.float32) * r.uniform(0.7, 1.2)
         return np.clip(color + np.array([r.gauss(0, 12) for _ in range(3)], np.float32), 4, 255)
@@ -220,24 +264,36 @@ def render(maps, n, r):
                 colors = colors * (1 - mask[..., None]) + clay() * mask[..., None]
         else:
             height = holes(height, n, r)
-    if r.random() < 0.75:  # The skin of the clay
+    texture = np.zeros((n, n), np.float32)
+    if r.random() < skinned:
+        texture = skin(maps, n, r)
+        height = height + texture
+    elif r.random() < 0.75:
         height = height + surface(maps, n, r) * r.uniform(0.05, 0.9)
-    height = height.astype(np.float32)
+    image = shade(height.astype(np.float32), colors, folds, r)
+    if skinned and r.random() < 0.35:  # A part of the room is in the dark, but it still has its shapes
+        light = blur(np.clip(noise(n, n / r.uniform(1, 2.5), r) * r.uniform(1, 4) + 0.5, 0, 1), n / 25)
+        image = (image * (r.uniform(0.15, 0.6) * (1 - light) + light)[..., None]).round().astype(np.uint8)
+    return (image, texture) if want_skin else image
 
+
+def shade(height, colors, folds, r, dark=False):
+    """Lights a height map. With dark there's one strong light, like on the game's characters. Returns RGB."""
+    n = height.shape[0]
     gx, gy = (np.clip(cv2.Sobel(height, cv2.CV_32F, *d, ksize=3) / 8, -3, 3) for d in ((1, 0), (0, 1)))
     length = 1 / np.sqrt(gx * gx + gy * gy + 1)
     normals = np.dstack([-gx * length, -gy * length, length])
     # Light from everywhere doesn't get into grooves
     hidden = sum(np.clip((blur(height, s) - height) / (s * 0.9), 0, 1) * w for s, w in ((2, 0.3), (6, 0.35), (16, 0.35)))
-    light = r.uniform(0.2, 0.5) * (1 - hidden * r.uniform(0.5, 1)) * (0.75 + 0.25 * normals[..., 2])
+    light = (r.uniform(0.05, 0.3) if dark else r.uniform(0.2, 0.5)) * (1 - hidden * r.uniform(0.5, 1)) * (0.75 + 0.25 * normals[..., 2])
     light = np.repeat(light[..., None], 3, 2)
     shine, glossy, hardness = np.zeros((n, n), np.float32), r.choice([0, 0, 0, 0, 0.04, 0.1, 0.3]), r.uniform(8, 50)
     for i in range(r.choice([1, 1, 2])):
         turn, rise = r.uniform(0, 2 * np.pi), r.uniform(0.35, 1.1)
         direction = np.array([np.cos(turn) * np.cos(rise), np.sin(turn) * np.cos(rise), np.sin(rise)], np.float32)
         reach = cast_shadow(height, direction[:2] / np.hypot(*direction[:2]), np.tan(rise), r.uniform(0.05, 0.4))
-        strength = r.uniform(0.6, 1.1) if i == 0 else r.uniform(0.1, 0.5)
-        tint = np.array([1 + r.gauss(0, 0.07) for _ in range(3)], np.float32)
+        strength = r.uniform(0.6, 1.1) if i == 0 else r.uniform(0.05, 0.25) if dark else r.uniform(0.1, 0.5)
+        tint = np.array([1 + r.gauss(0, 0.2 if dark and i else 0.07) for _ in range(3)], np.float32)
         light = light + (np.clip(normals @ direction, 0, 1) * reach * strength)[..., None] * tint
         half = direction + np.array([0, 0, 1], np.float32)
         shine += glossy * np.clip(normals @ (half / np.linalg.norm(half)), 0, 1) ** hardness * strength * reach
@@ -249,15 +305,16 @@ def render(maps, n, r):
 
 
 def save(job):
-    data, seeds = job
+    data, seeds, skinned = job
     cv2.setNumThreads(1)
     maps = height_maps(data)
     for seed in seeds:
         path = f'{data}/sculpted/{seed:05d}.png'
         if not os.path.exists(path):
-            image = render(maps, int(SIZE * LARGER), random.Random(seed + 900000))
+            image, texture = render(maps, int(SIZE * LARGER), random.Random(seed + 900000), skinned, True)
             image = cv2.resize(image, (SIZE, SIZE), interpolation=cv2.INTER_AREA)
-            cv2.imwrite(path, image[..., ::-1], [cv2.IMWRITE_PNG_COMPRESSION, 1])
+            image = np.dstack([image[..., ::-1], fine_part(texture, SIZE)]) if skinned else image[..., ::-1]
+            cv2.imwrite(path, image, [cv2.IMWRITE_PNG_COMPRESSION, 1])
 
 
 def main():
@@ -265,10 +322,11 @@ def main():
     parser.add_argument('--data', required=True, help='folder which download.py filled')
     parser.add_argument('--count', type=int, default=5000)
     parser.add_argument('--workers', type=int, default=8)
+    parser.add_argument('--skin', type=float, default=0.0, help='how many pictures get creases and marks everywhere')
     args = parser.parse_args()
     os.makedirs(f'{args.data}/sculpted', exist_ok=True)
     with ProcessPoolExecutor(args.workers) as pool:
-        list(pool.map(save, [(args.data, range(i, args.count, args.workers * 4)) for i in range(args.workers * 4)]))
+        list(pool.map(save, [(args.data, range(i, args.count, args.workers * 4), args.skin) for i in range(args.workers * 4)]))
     print(len(glob.glob(f'{args.data}/sculpted/*.png')), 'pictures')
 
 

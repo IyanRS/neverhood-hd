@@ -59,11 +59,11 @@ typedef void (*sighandler_t)(int);
 #include "backends/timer/default/default-timer.h"
 #include "backends/events/default/default-events.h"
 #include "backends/mixer/null/null-mixer.h"
-#include "backends/graphics/null/null-graphics.h"
+#include "backends/graphics/null/scripted-graphics.h"
+#include "backends/keymapper/hardware-input.h"
 #ifdef WIN32
 #include "backends/graphics/null/win32-graphics.h"
 #include "backends/mixer/null/win32-mixer.h"
-#include "backends/keymapper/hardware-input.h"
 #endif
 #include "gui/debugger.h"
 #endif
@@ -98,7 +98,9 @@ public:
 	virtual void getTimeAndDate(TimeDate &td, bool skipRecord = false) const;
 
 	virtual void quit();
+#ifndef NULL_DRIVER_USE_FOR_TEST
 	Common::HardwareInputSet *getHardwareInputSet() override;
+#endif
 
 	virtual void logMessage(LogMessageType::Type type, const char *message);
 
@@ -107,6 +109,9 @@ public:
 private:
 #ifdef POSIX
 	timeval _startTime;
+	bool _simulateTime;
+	uint32 _simulatedTime;
+	uint32 _mixedUntil;
 #elif defined(WIN32)
 	DWORD _startTime;
 #endif
@@ -115,6 +120,12 @@ private:
 
 OSystem_NULL::OSystem_NULL(bool silenceLogs) :
 	_silenceLogs(silenceLogs) {
+	#ifdef POSIX
+		// With NH_FAST=1 waiting takes no time, so that tests are quick and always see the same frames
+		_simulateTime = getenv("NH_FAST") != nullptr;
+		_simulatedTime = 0;
+		_mixedUntil = 0;
+	#endif
 	#if defined(__amigaos4__)
 		_fsFactory = new AmigaOSFilesystemFactory();
 	#elif defined(__MORPHOS__)
@@ -162,7 +173,7 @@ void OSystem_NULL::initBackend() {
 #ifdef WIN32
 	_graphicsManager = new Win32GraphicsManager();
 #else
-	_graphicsManager = new NullGraphicsManager();
+	_graphicsManager = new ScriptedGraphicsManager();
 #endif
 #ifdef WIN32
 	_mixerManager = new Win32MixerManager();
@@ -180,17 +191,18 @@ bool OSystem_NULL::pollEvent(Common::Event &event) {
 #ifndef NULL_DRIVER_USE_FOR_TEST
 	((DefaultTimerManager *)getTimerManager())->checkTimers();
 #ifndef WIN32
-	((NullMixerManager *)_mixerManager)->update(1);
+	// Sounds and videos have to take as long as they do with a sound card
+	const uint32 now = getMillis();
+	((NullMixerManager *)_mixerManager)->advance(now - _mixedUntil);
+	_mixedUntil = now;
 #endif
 
-#ifdef WIN32
-	Win32GraphicsManager *window = (Win32GraphicsManager *)_graphicsManager;
-	window->pump();
-	if (!window->_events.empty()) {
-		event = window->_events.pop();
+	ScriptedGraphicsManager *screen = (ScriptedGraphicsManager *)_graphicsManager;
+	screen->pump();
+	if (!screen->_events.empty()) {
+		event = screen->_events.pop();
 		return true;
 	}
-#endif
 
 #ifdef POSIX
 	if (intReceived) {
@@ -222,15 +234,20 @@ Common::MutexInternal *OSystem_NULL::createMutex() {
 #endif
 }
 
+#ifndef NULL_DRIVER_USE_FOR_TEST
 Common::HardwareInputSet *OSystem_NULL::getHardwareInputSet() {
 	Common::CompositeHardwareInputSet *inputSet = new Common::CompositeHardwareInputSet();
 	inputSet->addHardwareInputSet(new Common::MouseHardwareInputSet(Common::defaultMouseButtons));
 	inputSet->addHardwareInputSet(new Common::KeyboardHardwareInputSet(Common::defaultKeys, Common::defaultModifiers));
 	return inputSet;
 }
+#endif
 
 uint32 OSystem_NULL::getMillis(bool skipRecord) {
 #ifdef POSIX
+	if (_simulateTime)
+		return _simulatedTime;
+
 	timeval curTime;
 
 	gettimeofday(&curTime, 0);
@@ -246,7 +263,10 @@ uint32 OSystem_NULL::getMillis(bool skipRecord) {
 
 void OSystem_NULL::delayMillis(uint msecs) {
 #ifdef POSIX
-	usleep(msecs * 1000);
+	if (_simulateTime)
+		_simulatedTime += msecs;
+	else
+		usleep(msecs * 1000);
 #elif defined(WIN32)
 	Sleep(msecs);
 #endif

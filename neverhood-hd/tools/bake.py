@@ -4,12 +4,16 @@
 
 Finished images are cached in the work folder, so after changing how images are
 prepared or packed only what changed is upscaled again.
+
+--everything adds a rough version of the rest of the game. Which colors and which
+room its pictures belong to is found automatically there, so expect mistakes.
 """
 import argparse
 import functools
 import glob
 import gzip
 import hashlib
+import itertools
 import os
 import re
 import shutil
@@ -23,6 +27,8 @@ import numpy as np
 from scipy.ndimage import distance_transform_edt
 
 import blb
+import rooms
+import tracking
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENGINE = os.path.join(os.path.dirname(ROOT), 'engines', 'neverhood')
@@ -42,10 +48,35 @@ PIECES = [
     (0x89C03848, None, None, False),
     (0x2080A3A8, None, None, False),
 ]
+TEXT, TEXT_TOP = 0x0CA04202, 250  # The copyright screen has tiny letters from this row on, the upscaler makes them unreadable
+# Letters which are pressed into clay, the game writes with them. The page they are for, and an even part of it (left, top,
+# right, bottom), because the upscaler has to see the clay around them.
+LETTERS = {0x283CE401: (0x2800E011, 200, 40, 440, 400), 0xC6604282: (0x8870A546, 200, 40, 440, 400), 0x0800090C: (0x08100289, 0, 0, 640, 480)}
+LETTER_FADE = 1.25  # How wide the clay around the letters fades out, in pixels
 # Not used as the background of other pieces, because they disappear: the window opens, the button is only shown when pressed
 TEMPORARY = [0xC68C2299, 0x15288120]
+# He stands still in these, only his eyes move. The frames also differ by noise, and the upscaler makes small changes of his
+# shape out of that. So everything but his eyes comes from the average of the group's first animation.
+STILL = [[0x5420E254, 0x5900C41E], [0x582EC138, 0x5C24C018], [0x90D0D1D0]]
+# Between frames which show the same, the light flickers a little. LIGHT makes that stronger, because it's hardly visible
+# without the dots of the original, but not stronger than LIGHT_LIMIT. LIGHT_BLUR is how soft it is.
+LIGHT, LIGHT_LIMIT, LIGHT_BLUR = 3, 0.9, 2.5
+REACH = 12  # Frames before and after which are averaged where he stands still
+STILL_WEIGHT = 8  # How much more the frames in which he only stands count there
+MOVE_REACH = 3  # Frames before and after which are averaged where he moves
+BACKGROUND = np.float32([86, 78, 70])  # Something unlike him, for following his movement
+CORNER, CORNER_REACH = 0.12, 1.5  # How far off a smooth line a corner of his outline is, and how large, in pixels
+CORNER_BLUR, CORNER_BOOST = 0.9, 3  # How round corners are, and how much of them is brought back
+LIP_BLUR, LIP_BOOST = 0.7, 3  # The same for his lips
 SHADOW = 64  # Klaymen uses the colors 1-63 in every room, 64 is his shadow
+FRINGE_LIGHT = 64  # The fringe is brighter than this, shadows are darker
+DARK = 55  # The brightness of the shadows on him, 0 to 255
 FRINGE_COLORS = [28, 29, 30, 32, 33, 34, 35, 36, 38, 39, 40]
+CUT_OFF = (0xAC20C012, 0x2426932E, 0x9820C913)  # Klaymen looks around a wall in these, which cuts off their left side
+SPARKS = (0x828C0411,)  # The burning fuse of the TNT dummy
+SHADOW_PLACEHOLDER = (0, 255, 0)  # In many files the shadow is pure green, the game replaces it with the color of the room
+FAR_AWAY = 450  # Klaymen has fewer pixels than this where he walks in the distance
+SHADOW_BROWN = 1  # How much of the green is taken out of the shadows on him, 0 to 1
 STEM_BROWNS = np.float32([[5, 5, 12], [11, 19, 35], [22, 24, 55], [35, 40, 80], [62, 67, 107], [90, 99, 140]])  # BGR
 
 
@@ -59,6 +90,11 @@ def klaymen_animations():
     return sorted({int(h, 16) for h in re.findall(r'(?:startAnimation(?:ByHash)?\(|_nextAnimFileHash = )(0x[0-9A-Fa-f]+)', source)})
 
 
+def add_border(image):
+    """Continues a picture past its edges. It's mirrored: repeated pixels are lines, which the upscaler continues into the picture."""
+    return np.ascontiguousarray(np.pad(image, [(PAD, PAD), (PAD, PAD)] + [(0, 0)] * (image.ndim - 2), 'reflect'))
+
+
 def fill_outside(image, solid):
     """Continues the colors smoothly outside of the mask, so the upscaler sees neither a halo nor streaks."""
     nearest = distance_transform_edt(~solid, return_indices=True)[1]
@@ -67,23 +103,156 @@ def fill_outside(image, solid):
     return np.where(solid[..., None], image, smooth).round().astype(np.uint8)
 
 
+def find_lines(solid):
+    """Returns the mask of lines which are only one or two pixels wide, such as a string he holds."""
+    solid = np.pad(solid, 2).astype(np.uint8)
+    square = np.ones((3, 3), np.uint8)
+    thin = solid & ~cv2.dilate(cv2.morphologyEx(solid, cv2.MORPH_OPEN, square), square)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(thin)
+    length = np.maximum(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT])
+    lines = (length >= 10) & (stats[:, cv2.CC_STAT_AREA] <= 2 * length) & (np.arange(len(stats)) > 0)
+    for i in np.flatnonzero((length >= 10) & ~lines):  # It may turn back, such as a loose rope
+        if i > 0 and stats[i, cv2.CC_STAT_AREA] <= 2 * walk_along(labels == i):
+            lines[i] = True
+    if np.count_nonzero(thin) > 0.8 * np.count_nonzero(solid):  # There's nothing else, so these are parts of a rope, or crumbs
+        lines[1:] = True
+    return lines[labels][2:-2, 2:-2]
+
+
+def walk_along(line):
+    """Returns how many steps it takes from one end of a line to the other"""
+    line = np.pad(line, 1)
+    start = tuple(np.argwhere(line)[0])
+    for _ in range(2):  # The point which is the furthest from any other is an end
+        left, now, steps = line.copy(), [start], 0
+        left[start] = False
+        while now:
+            start, found = now[0], []
+            for y, x in now:
+                for near in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1), (y - 1, x - 1), (y - 1, x + 1), (y + 1, x - 1), (y + 1, x + 1)):
+                    if left[near]:
+                        left[near] = False
+                        found.append(near)
+            now, steps = found, steps + 1
+    return steps
+
+
+def is_far_away(solid):
+    """Returns whether Klaymen is tiny because he walks in the distance. A rope he holds has few pixels too."""
+    count = np.count_nonzero(solid)
+    return count < FAR_AWAY and np.count_nonzero(find_lines(solid)) < 0.3 * count
+
+
+def has_gaps(mask):
+    """Returns whether the narrow gaps in a mask are real. In the distance and in crumbs they're only noise."""
+    return not is_far_away(mask) and np.count_nonzero(cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))) > 0.7 * np.count_nonzero(mask)
+
+
 def body(pixels, keep_corners=False):
     """Returns Klaymen's mask without his shadow and without fringe pixels which stick out of his outline."""
     solid = np.pad((pixels > 0) & (pixels != SHADOW), 1)
+    if is_far_away(solid):  # His stem and legs are as thin as the fringe
+        return solid[1:-1, 1:-1]
     neighbors = cv2.filter2D(solid.astype(np.uint8), -1, np.ones((3, 3), np.uint8), borderType=cv2.BORDER_CONSTANT) - solid
     loose = np.pad(np.isin(pixels, FRINGE_COLORS), 1) & (neighbors <= 4)
     if keep_corners:  # A corner of something solid isn't loose, such as at the flat top of his head
         for y, x in ((0, 0), (0, 2), (2, 0), (2, 2)):
             block = cv2.erode(solid.astype(np.uint8), np.ones((3, 3), np.uint8), anchor=(x, y), borderValue=0)
             loose &= block == 0
+    if loose.any():
+        loose &= ~find_lines(solid)
     return (solid & ~loose)[1:-1, 1:-1]
+
+
+def find_shadows(pixels, solid):
+    """Returns the mask of the shadows on him, such as his hand's on his leg. They have the colors of the green fringe,
+    because the green screen shone on him there, but the fringe is only a thin strip."""
+    olive = (np.isin(pixels, FRINGE_COLORS) & solid).astype(np.uint8)
+    thick = cv2.morphologyEx(olive, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(thick)
+    large = (stats[:, cv2.CC_STAT_AREA] >= 30) & (np.arange(len(stats)) > 0)
+    found = (cv2.dilate(large[labels].astype(np.uint8), np.ones((3, 3), np.uint8)) & olive) > 0
+    # What he holds, such as the red paper, had no green screen behind it, so his shadow on it is never fringe
+    cover = find_cover(pixels)
+    if cover.any():
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(olive, connectivity=4)
+        for i in np.flatnonzero(stats[:, cv2.CC_STAT_AREA] >= 8):
+            part = labels == i
+            near = (cv2.dilate(part.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & ~part & solid
+            if i > 0 and near.any() and cover[near].mean() > 0.5:
+                found |= part
+    return found
+
+
+def find_folds(pixels, solid, depth):
+    """Returns the mask of the dark lines between two parts of him which touch, such as his foot and his hand. They have the
+    colors of the fringe too, but his skin is on both sides of them."""
+    olive = np.isin(pixels, FRINGE_COLORS) & solid
+    between = cv2.morphologyEx((solid & ~olive).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)) > 0
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((olive & between & (depth > 1)).astype(np.uint8))
+    return ((stats[:, cv2.CC_STAT_AREA] >= 4) & (np.arange(len(stats)) > 0))[labels]
+
+
+def darken_edge(image, solid, lit):
+    """Where he's dark, such as in a shadow or his brown fingers, the pixels at his outline are mixed with the bright green
+    screen. Gives them the color from further inside. A long row of lit pixels is the light on the edge of an arm, that stays."""
+    depth, light = distance_transform_edt(solid), brightness(image)
+    before = image = image.astype(np.float32)
+    image, inside = image.copy(), solid & (depth >= 1.5)
+    around = functools.partial(cv2.boxFilter, ddepth=-1, ksize=(3, 3), normalize=False, borderType=cv2.BORDER_CONSTANT)
+    for _ in range(2):  # Again for the ones which are next to pixels that were too bright themselves
+        dark = inside & (light < DARK)
+        weight, every = around(dark.astype(np.float32)), around(inside.astype(np.float32))
+        average = around(image * dark[..., None]) / np.maximum(weight, 1)[..., None]
+        edge = solid & ~inside & (weight >= 1) & (weight > 0.6 * every) & (light > brightness(average) + 12)
+        image[edge] = average[edge]
+        light, inside = brightness(image), inside | edge
+    changed = np.abs(image - before).max(axis=2) > 6
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((lit & changed).astype(np.uint8))
+    stays = np.clip((stats[:, cv2.CC_STAT_AREA] - 4) / 4, 0, 1).astype(np.float32)
+    stays[0] = 0
+    stays = stays[labels]
+    for _ in range(2):  # Over the gaps in it too
+        stays = np.maximum(stays, cv2.dilate(stays, np.ones((3, 3), np.uint8)) * changed)
+    # A few dark pixels between two lit ones would be a notch
+    edge_light = solid & (depth < 1.5) & (brightness(image + (before - image) * stays[..., None]) > 60)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats((changed & (stays < 0.5)).astype(np.uint8))
+    for i in np.flatnonzero(stats[:, cv2.CC_STAT_AREA] <= 4):
+        x, y, width, height = stats[i, :4]
+        box = slice(max(y - 1, 0), y + height + 1), slice(max(x - 1, 0), x + width + 1)
+        part = labels[box] == i
+        near = cv2.dilate(part.astype(np.uint8), np.ones((3, 3), np.uint8)) & edge_light[box]
+        if cv2.connectedComponents(near.astype(np.uint8))[0] > 2:
+            stays[box][part] = 1
+    return image + (before - image) * stays[..., None]
+
+
+def find_cover(pixels):
+    """Returns the mask of what isn't him, such as a teleporter's plant or a flame. Its green is real, unlike the thin fringe's."""
+    other = pixels > SHADOW
+    core = cv2.morphologyEx(np.pad(other, 2).astype(np.uint8), cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))[2:-2, 2:-2]
+    if np.count_nonzero(core) > 0.5 * np.count_nonzero(other):  # With all of its thin parts
+        return other
+    return (cv2.dilate(core, np.ones((3, 3), np.uint8)) > 0) & other
+
+
+def usual_fringe(pixels, own, colors):
+    """Some files have their own colors for the green fringe. Replaces them with the usual ones, which are cleaned up later."""
+    red, green, blue = own.astype(int).T
+    olive = (red <= 140) & (green <= red + 8) & (green > 0.83 * red) & (blue < 0.45 * red) & (np.arange(256) > SHADOW)
+    light = np.float32([0.299, 0.587, 0.114])
+    usual = np.arange(256, dtype=np.uint8)
+    for i in np.flatnonzero(olive):
+        usual[i] = min(FRINGE_COLORS, key=lambda k: abs(float((colors[k].astype(np.float32) - own[i]) @ light)))
+    return np.where(find_cover(pixels), pixels, usual[pixels])
 
 
 def clean_outline(image, pixels, solid):
     """Removes the olive fringe which the original green screen left around Klaymen."""
     depth = distance_transform_edt(solid)
     # The fringe always has the same few colors. Inside of him they are real, so only follow them in from the outline.
-    olive = np.isin(pixels, FRINGE_COLORS)
+    shadows = find_shadows(pixels, solid)
+    olive = np.isin(pixels, FRINGE_COLORS) & ~shadows
     fringe = olive & (depth < 1.5)
     for limit in (2.3, 3.3):
         fringe |= olive & (depth < limit) & (cv2.dilate(fringe.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0)
@@ -97,11 +266,22 @@ def clean_outline(image, pixels, solid):
         area = ~done & (weight > 0.08)
         result[area] = average[area]
         done |= area
+    # Small shadows are darker than the fringe, such as a strip on his foot or an eye at the edge of his face. How much of
+    # them stays depends on how dark they are, so they fade out.
+    small = np.clip((FRINGE_LIGHT - brightness(image)) / 24, 0, 1) * fringe
+    small = np.maximum(small, 0.75 * (find_folds(pixels, solid, depth) & fringe))
+    around = cv2.GaussianBlur(small, (0, 0), 0.7) / np.maximum(cv2.GaussianBlur(fringe.astype(np.float32), (0, 0), 0.7), 0.05)
+    small = np.minimum(small, 1.3 * around)
+    # With the color between a shadow and his skin, or there would be a bright line
+    small = np.maximum(small, cv2.dilate(small, np.ones((3, 3), np.uint8)) * np.clip((85 - brightness(image)) / 20, 0, 1)) * fringe
+    result += (image - result) * small[..., None]
     # Take the remaining green out of the shading next to the outline
-    strength = np.clip((4.5 - depth) / 2.5, 0, 1) * solid
+    strength = np.clip((4.5 - depth) / 2.5, 0, 1) * (solid & ~find_cover(pixels))
+    strength = np.maximum(np.maximum(strength * ~shadows, SHADOW_BROWN * shadows), small)
     limit = np.minimum(result[..., 1], 0.54 * result[..., 2] + 0.5 * result[..., 0])
     result[..., 1] += (limit - result[..., 1]) * strength
-    return result.round().astype(np.uint8)
+    lit = (brightness(image) > 75) & ~np.isin(pixels, FRINGE_COLORS)
+    return darken_edge(result, solid, lit).round().astype(np.uint8)
 
 
 def brightness(image):
@@ -111,9 +291,20 @@ def brightness(image):
 def find_stem(pixels, colors):
     """Returns the mask of the stem on Klaymen's head, or None if it can't be told apart in this frame."""
     solid, image = body(pixels), colors[pixels][..., ::-1].astype(np.float32)
-    if pixels.shape[0] < 60 or solid.sum() < 400:
+    if not solid.any():
         return None
     light, top = brightness(image), np.flatnonzero(solid.any(1))[0]
+    if is_far_away(solid):  # It's only a few dark pixels there
+        dark = solid & (light < 92)
+        for rows in (pixels.shape[0], 3):  # Only the first ones if the fringe on the side of his head touches it
+            dark[top + rows:] = False
+            _, labels, stats, _ = cv2.connectedComponentsWithStats(dark.astype(np.uint8), connectivity=8)
+            found = [i for i, (x, y, w, h, area) in enumerate(stats) if i and y <= top + 1 and area <= 16 and w <= 8 and h <= 8]
+            if found:
+                return labels == max(found, key=lambda i: stats[i][4])
+        return None
+    if pixels.shape[0] < 60:
+        return None
     _, labels, stats, _ = cv2.connectedComponentsWithStats((solid & (light < 92)).astype(np.uint8), connectivity=4)
     found = [i for i, (x, y, w, h, area) in enumerate(stats)
              if i and y <= top + 3 and 18 <= area <= 140 and w <= 26 and h <= 22]
@@ -150,31 +341,127 @@ def brown_stem(image, pixels, stem):
     return np.where((stem & np.isin(pixels, FRINGE_COLORS))[..., None], brown, image).round().astype(np.uint8)
 
 
-def prepare(work, colors, item):
-    """Writes the upscaler's input and returns its name, which depends on the content."""
-    pixels, kind, context = item['pixels'], item['kind'], item['context']
-    if kind == 'piece':
-        image = context
+def remove_dots(image, solid):
+    """Removes the dots which are left of the fringe around narrow gaps, such as between his legs. The upscaler made
+    marks out of them. Darker or brighter dots are real, such as his eyes, and so is what's next to them
+    or on his lips."""
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    gaps = cv2.morphologyEx(solid.astype(np.uint8), cv2.MORPH_CLOSE, kernel) & ~solid.astype(np.uint8) & 1
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(gaps)
+    long = (np.maximum(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT]) >= 5) & (np.arange(len(stats)) > 0)
+    near = cv2.dilate(long[labels].astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11)))
+    if not near.any():
+        return image
+    without = cv2.medianBlur(image, 3)
+    contrast = np.abs(brightness(image) - brightness(without))
+    red = image[..., 2].astype(int) - image[..., 1] > 70
+    real = cv2.dilate((((contrast > 30) | red) & solid).astype(np.uint8), np.ones((5, 5), np.uint8))
+    strength = np.clip(contrast / 7 - 1, 0, 1) * (1 - real)
+    strength *= cv2.GaussianBlur(near.astype(np.float32), (0, 0), 1)
+    return (image + (without.astype(np.float32) - image) * strength[..., None]).round().astype(np.uint8)
+
+
+def clean(pixels, colors, klaymen):
+    """Returns the picture for the upscaler, with a border and without what's only there because of the green screen."""
+    if not klaymen and min(pixels.shape) > PAD and np.mean([(side > 0).mean() for side in (pixels[0], pixels[-1], pixels[:, 0], pixels[:, -1])]) > 0.5:
+        return fill_outside(add_border(colors[pixels][..., ::-1]), add_border(pixels > 0))  # It fills its box, like a room
+    image = np.ascontiguousarray(np.pad(colors[pixels][..., ::-1], ((PAD, PAD), (PAD, PAD), (0, 0)), 'edge'))
+    stem = find_stem(pixels, colors) if klaymen else None
+    pixels = np.pad(pixels, PAD)
+    solid = body(pixels) if klaymen else pixels > 0
+    if not solid.any():
+        return image
+    if stem is not None:  # Separately, so their colors don't mix where they meet
+        stem = np.pad(stem, PAD)
+        rest = clean_outline(image, pixels, solid & ~stem)
+        image = np.where(stem[..., None], brown_stem(image, pixels, stem), rest)
+    elif klaymen:
+        image = clean_outline(image, pixels, solid)
+    image = fill_outside(image, solid)
+    return remove_dots(image, solid) if klaymen else image
+
+
+def find_movement(image, average, solid):
+    """Returns a soft mask of what really moved. Single dots along the outline also change a lot, but they're noise."""
+    weight = cv2.GaussianBlur(solid.astype(np.float32), (0, 0), 1.2)
+    change = cv2.GaussianBlur((image.astype(np.float32) - average) * solid[..., None], (0, 0), 1.2)
+    change = np.abs(change).max(axis=2) / np.maximum(weight, 0.3) * solid
+    _, labels = cv2.connectedComponents((change > 16).astype(np.uint8))
+    moved = np.isin(labels, np.setdiff1d(labels[change > 35], 0)).astype(np.uint8)
+    return cv2.GaussianBlur(cv2.dilate(moved, np.ones((3, 3), np.uint8)).astype(np.float32), (0, 0), 0.8)
+
+
+def hold_still(item, colors):
+    """Returns the average picture of an animation in which he stands still, this frame, and a mask of what moved in it."""
+    still = [clean(pixels, colors, True) for pixels in item['still']]
+    average = np.mean(still, axis=0, dtype=np.float32)
+    image, moved = average, np.zeros(average.shape[:2], np.float32)
+    if not any(np.array_equal(item['pixels'], pixels) for pixels in item['still']):
+        image = clean(item['pixels'], colors, True)
+        moved = find_movement(image, average, body(np.pad(item['pixels'], PAD)) & body(np.pad(item['still'][0], PAD)))
+        image = average + (image - average) * moved[..., None]
+    return average.round().astype(np.uint8), image.round().astype(np.uint8), moved
+
+
+def strengthen_light(change, area):
+    """Makes the flicker stronger. Not when all of him gets darker, that would look like a different picture."""
+    if area.sum() < 50:
+        return np.zeros_like(change)
+    overall = change[area].mean()
+    strength = np.clip(LIGHT_LIMIT / max((change - overall)[area].std(), 1e-3), 1, LIGHT)
+    return overall + strength * (change - overall)
+
+
+def soften_light(change, solid):
+    weight = cv2.GaussianBlur(solid.astype(np.float32), (0, 0), LIGHT_BLUR)
+    return cv2.GaussianBlur((change * solid).astype(np.float32), (0, 0), LIGHT_BLUR) / np.maximum(weight, 0.05)
+
+
+def light_change(item, colors, moved):
+    """Returns how much brighter this frame is than the average one, without the details. The lamps flickered a little."""
+    frames = [item['pixels'], *item['still']]
+    solid = np.logical_and.reduce([body(pixels) for pixels in frames]) & (moved < 0.01)
+    light = [brightness(colors[pixels][..., ::-1]) for pixels in frames]
+    return strengthen_light(soften_light(light[0] - np.mean(light[1:], axis=0), solid), solid)
+
+
+def add_light(image, change):
+    """Makes it brighter or darker in the same color"""
+    return image * (1 + (change / np.maximum(cv2.GaussianBlur(brightness(image), (0, 0), 4), 24))[..., None])
+
+
+def is_cut_off(file_hash, pixels):
+    """Returns whether the wall cuts off something of him in this frame. Fringe at the left side isn't, that's his outline."""
+    side = pixels[:, 0]
+    return file_hash in CUT_OFF and int(np.count_nonzero((side > 0) & ~np.isin(side, FRINGE_COLORS))) >= 4
+
+
+def continue_left(pixels):
+    """What the wall cuts off goes on behind it, or it would get an outline there"""
+    return np.pad(pixels, ((0, 0), (PAD, 0)), 'edge')
+
+
+def prepare(work, item):
+    """Writes the upscaler's inputs and returns their names, which depend on the content. The second one is what stands still."""
+    kind, colors = item['kind'], item['colors']
+    if item['context'] is not None:
+        images = [item['context']]
+    elif kind in ('room', 'text'):
+        images = [add_border(colors[item['pixels']][..., ::-1])]
+    elif item['cut']:
+        images = [clean(continue_left(item['pixels']), colors, True)[:, PAD:]]
+    elif item['still']:
+        average, image, _ = hold_still(item, colors)
+        images = [image, average]
     else:
-        image = np.ascontiguousarray(np.pad(colors[pixels][..., ::-1], ((PAD, PAD), (PAD, PAD), (0, 0)), 'edge'))
-        if kind != 'room':
-            pixels = np.pad(pixels, PAD)
-            solid = body(pixels) if kind == 'klaymen' else pixels > 0
-            if solid.any():
-                if kind == 'klaymen':
-                    stem = find_stem(item['pixels'], colors)
-                    if stem is None:
-                        image = clean_outline(image, pixels, solid)
-                    else:  # Separately, so their colors don't mix where they meet
-                        stem = np.pad(stem, PAD)
-                        rest = clean_outline(image, pixels, solid & ~stem)
-                        image = np.where(stem[..., None], brown_stem(image, pixels, stem), rest)
-                image = fill_outside(image, solid)
-    name = hashlib.md5(image.tobytes() + repr((image.shape, item['model'])).encode()).hexdigest()[:16]
-    path = f'{work}/in/{name}.png'
-    if not os.path.exists(path):
-        cv2.imwrite(path, image, [cv2.IMWRITE_PNG_COMPRESSION, 1])
-    return name
+        images = [clean(without_shadow(item['pixels']) if kind == 'shadowed' else item['pixels'], colors, kind == 'klaymen')]
+    names = []
+    for image in images:
+        names.append(hashlib.md5(image.tobytes() + repr((image.shape, item['model'])).encode()).hexdigest()[:16])
+        path = f'{work}/in/{names[-1]}.png'
+        if not os.path.exists(path):
+            cv2.imwrite(path, image, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+    return names
 
 
 def enlarge_mask(mask, blur, mode='constant', corners=0.0):
@@ -198,24 +485,35 @@ def small_parts(mask):
     return np.clip(enlarge(small, 1.0) * 2, 0, 1)
 
 
-def straighten_outline(mask, small):
-    """Turns the pixel steps of a piece into a smooth line. Almost upright edges have long steps, a blur can't hide them.
+def distance_inside(mask):
+    """Returns how far each pixel of the mask is from its outline, like distance_transform_edt but much faster"""
+    return cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
 
-    The outline is pulled tight like a string, but it can't move further than about a pixel from where it was."""
-    solid = np.pad(mask, PAD, 'edge').repeat(SCALE, 0).repeat(SCALE, 1)
-    depth = np.maximum(distance_transform_edt(solid), distance_transform_edt(~solid))
+
+def pull_tight(mask, reach):
+    """Pulls an outline tight like a string, but it can't move further than about reach pixels. Returns the enlarged mask."""
+    solid = mask.repeat(SCALE, 0).repeat(SCALE, 1)
+    depth = np.maximum(distance_inside(solid), distance_inside(~solid))
     steps = solid.astype(np.float32)
-    fixed, line = depth > 0.75 * SCALE, steps.copy()
+    fixed, line = depth > reach * SCALE, steps.copy()
     for _ in range(20):
         line = np.clip((cv2.GaussianBlur(line, (0, 0), SCALE) - 0.5) * 3 + 0.5, 0, 1)
         line[fixed] = steps[fixed]
-    border = SCALE * PAD
-    line = np.clip((cv2.GaussianBlur(line, (0, 0), 3) - 0.5) * 5 + 0.5, 0, 1)[border:-border, border:-border]
-    # Small parts would become angular or too thin, those keep their shape
-    return line * (1 - small) + enlarge_mask(mask, 0.7, 'edge') * small
+    return line
 
 
-def smooth_outline(mask):
+def thin_parts(mask, width):
+    """Finds parts, and gaps, which are thinner than this. Returns them with some space around them, enlarged, with soft edges."""
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (width, width))
+    thin = np.zeros([n + 2 * PAD for n in mask.shape], np.uint8)
+    for part in (np.pad(mask, PAD), ~np.pad(mask, PAD)):
+        solid = part.astype(np.uint8)
+        thin |= solid & ~cv2.dilate(cv2.morphologyEx(solid, cv2.MORPH_OPEN, kernel), np.ones((3, 3), np.uint8))
+    thin = cv2.dilate(thin, np.ones((5, 5), np.uint8))[PAD:-PAD, PAD:-PAD]
+    return np.clip(enlarge(thin.astype(np.float32), 1.0, 'constant') * 2, 0, 1)
+
+
+def round_outline(mask):
     """Rounds off the pixel steps of an outline, but keeps parts which are too thin for that."""
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     solid = np.pad(mask, PAD).astype(np.uint8)
@@ -224,6 +522,202 @@ def smooth_outline(mask):
     smooth = np.maximum(enlarge_mask(mask, 1.25, corners=1.5), enlarge_mask(mask, 0.7) * enlarge_mask(thin, 1.0))
     # Don't fill notches, such as between the stem and his head
     return np.minimum(smooth, np.clip(enlarge(mask.astype(np.float32), 0.6, 'constant') * 3.5 - 0.95, 0, 1))
+
+
+def edge_distance(mask):
+    """Returns how far away the outline is, positive inside of it"""
+    inside = mask > 0.5
+    return cv2.GaussianBlur(distance_inside(inside) - distance_inside(~inside), (0, 0), 2)
+
+
+def draw_bent_line(canvas, line, rest):
+    """Draws a line which turns back or has a loop, by connecting its pixels and smoothing the way between them."""
+    points = np.argwhere(line | (rest & (cv2.dilate(line.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0)))
+    number = {tuple(p): i for i, p in enumerate(points)}
+    pairs = []
+    for (y, x), i in number.items():
+        pairs += [(i, number[near]) for near in ((y, x + 1), (y + 1, x)) if near in number]
+        # Diagonally only if there's no way around the corner
+        pairs += [(i, number[y + 1, x + d]) for d in (-1, 1) if (y + 1, x + d) in number and (y, x + d) not in number and (y + 1, x) not in number]
+    pairs = pairs or [(0, 0)]  # A single pixel becomes a dot
+    a, b = np.array(pairs).T
+    neighbors = np.bincount(np.concatenate([a, b]), minlength=len(points))
+    fixed = (neighbors < 2) | ~line[points[:, 0], points[:, 1]]
+    path = points.astype(np.float64)
+    for step in range(400):  # The second half of each pair of steps keeps loops from shrinking
+        average = np.zeros_like(path)
+        np.add.at(average, a, path[b])
+        np.add.at(average, b, path[a])
+        path += np.where(fixed, 0, 0.6 if step % 2 == 0 else -0.62)[:, None] * (average / np.maximum(neighbors, 1)[:, None] - path)
+    width = np.count_nonzero(line) / (1.1 * walk_along(line))  # Some of the steps are diagonal
+    ends = ((path[:, ::-1] + 0.5) * SCALE * 4 - 0.5) * 16
+    own = line[points[:, 0], points[:, 1]]
+    for i, j in pairs:
+        if not own[i] and not own[j]:
+            continue
+        cv2.line(canvas, ends[i].round().astype(int).tolist(), ends[j].round().astype(int).tolist(), 255, round(np.clip(width, 1.1, 1.6) * SCALE * 4), cv2.LINE_AA, 4)
+
+
+def draw_lines(mask):
+    """Returns the thin lines enlarged. Rounding off their outline would break them, so they're drawn anew along their
+    middle, with an even width."""
+    lines = find_lines(mask)
+    canvas = np.zeros([n * SCALE * 4 for n in mask.shape], np.uint8)
+    rest = cv2.dilate((mask & ~lines).astype(np.uint8), np.ones((3, 3), np.uint8))
+    count, labels = cv2.connectedComponents(lines.astype(np.uint8))
+    for i in range(1, count):
+        points = np.argwhere(labels == i)
+        axis = int(np.ptp(points[:, 1]) > np.ptp(points[:, 0]))  # The direction in which it's longer
+        steps = np.unique(points[:, axis])
+        across = [points[points[:, axis] == n, 1 - axis] for n in steps]
+        if len(steps) < 10 or any(np.ptp(a) >= len(a) + 1 or len(a) > 4 for a in across):
+            draw_bent_line(canvas, labels == i, mask & ~lines)
+            continue
+        middle = np.array([a.mean() for a in across])
+        # Mirrored around its ends, so that smoothing doesn't bend them
+        n = min(12, len(middle) - 1)
+        padded = np.concatenate([2 * middle[0] - middle[n:0:-1], middle, 2 * middle[-1] - middle[-2:-n - 2:-1]])
+        weights = np.exp(-(np.arange(-n, n + 1) / 4) ** 2 / 2)
+        middle = np.convolve(padded, weights / weights.sum(), 'valid')
+        path = np.stack([steps, middle], 1).astype(np.float64)
+        width = len(points) / np.linalg.norm(np.diff(path, axis=0), axis=1).sum()
+        for end, inner in ((0, min(4, len(path) - 1)), (-1, max(-5, -len(path)))):
+            y, x = path[end].round().astype(int)[::1 if axis == 0 else -1].clip(0, np.array(mask.shape) - 1)
+            direction = path[end] - path[inner]
+            # Reaches into what it hangs on
+            path[end] += direction / np.linalg.norm(direction) * (2.5 if rest[y, x] else 0.2)
+            last = np.zeros(mask.shape, np.uint8)
+            last[tuple(points[points[:, axis] == steps[end]].T)] = 1
+            target = np.argwhere(cv2.dilate(last, np.ones((3, 3), np.uint8)) & mask & ~lines)
+            if len(target) and not rest[y, x]:  # Smoothing it moved its end away from there
+                target = target.mean(axis=0)[::1 if axis == 0 else -1]
+                path = np.concatenate([path, [target]] if end else [[target], path])
+        if axis == 0:
+            path = path[:, ::-1]
+        path = ((path + 0.5) * SCALE * 4 - 0.5) * 16
+        cv2.polylines(canvas, [path.round().astype(np.int32)], False, 255, round(np.clip(width, 1.1, 1.6) * SCALE * 4),
+                      cv2.LINE_AA, 4)
+    return cv2.resize(canvas, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA).astype(np.float32) / 255
+
+
+def draw_lost(mask, smooth, limit=0.3, size=3, around=None):
+    """Rounding off an outline can erase parts which are only one or two pixels wide, such as a short piece of a tail or his
+    legs in the distance. Returns those drawn anew, enlarged. With around, only the ones which are mostly inside of that mask."""
+    square = np.ones((3, 3), np.uint8)
+    thin = np.pad(mask, 2).astype(np.uint8)
+    thin = (thin & ~cv2.dilate(cv2.morphologyEx(thin, cv2.MORPH_OPEN, square), square))[2:-2, 2:-2] > 0
+    left = cv2.resize(np.float32(smooth > 0.5), None, fx=1 / SCALE, fy=1 / SCALE, interpolation=cv2.INTER_AREA)
+    lost = thin & (left < limit)
+    if around is None:
+        lost &= ~find_lines(mask)  # Those are complete already
+    else:  # All of a gap where some of it is lost, or it would become a row of beads
+        _, labels = cv2.connectedComponents(thin.astype(np.uint8))
+        lost = np.isin(labels, np.unique(labels[lost])) & thin
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(lost.astype(np.uint8))
+    canvas = np.zeros([n * SCALE * 4 for n in mask.shape], np.uint8)
+    for i in range(1, count):
+        part = labels == i
+        near = (cv2.dilate(part.astype(np.uint8), square) > 0) & mask & ~part
+        # Single pixels which stick out are only steps or crumbs
+        if around is not None and around[(cv2.dilate(part.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & ~part].mean() < 0.45:
+            continue
+        # A gap may also be closed on all sides, such as between his legs
+        if stats[i, cv2.CC_STAT_AREA] >= size and (near.any() or (around is not None and stats[i, cv2.CC_STAT_AREA] >= 4)):
+            draw_bent_line(canvas, part, near)
+    return cv2.resize(canvas, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA).astype(np.float32) / 255
+
+
+def smooth_outline(mask, lips=None, gaps=False):
+    """Turns the pixel steps of Klaymen's outline into smooth lines.
+
+    Rounding them off isn't enough where an edge is almost level or upright, long steps become waves there. Such edges are
+    pulled tight, by at most about half a pixel. Fingers and other small parts are only rounded off,
+    and corners less than that, such as at the flat top of his head. With gaps, narrow ones such as between his fingers stay open."""
+    lines, whole = draw_lines(mask), mask
+    mask = mask & ~find_lines(mask)
+    thin = np.pad(thin_parts(mask, 7), SCALE * PAD)
+    rounded, line = np.pad(round_outline(mask), SCALE * PAD), pull_tight(np.pad(mask, PAD), 0.6)
+    line = (cv2.GaussianBlur(line, (0, 0), 2) > 0.5).astype(np.float32)
+    edge = line != cv2.erode(line, np.ones((3, 3), np.uint8))
+    if edge.any():
+        # Half of the area around a straight edge is inside
+        bent = np.clip((np.abs(cv2.GaussianBlur(line, (0, 0), 2.5 * SCALE) - 0.5) - 0.05) / 0.05, 0, 1)
+        around = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3 * SCALE + 1, 3 * SCALE + 1))
+        bent = cv2.dilate((bent * edge).astype(np.float32), around)
+        nearest = distance_transform_edt(~edge, return_indices=True)[1]
+        bent = np.maximum(cv2.GaussianBlur(bent[nearest[0], nearest[1]], (0, 0), SCALE), thin)
+        # Pulled tight, a corner is cut off. The steps of an edge are on both sides of the line, but a corner is on one side.
+        straight, stepped = edge_distance(line), edge_distance(rounded)
+        near = np.float32(np.abs(straight) < SCALE)
+        one_side = cv2.GaussianBlur((stepped - straight).clip(-SCALE, SCALE) * near, (0, 0), CORNER_REACH * SCALE)
+        one_side = np.abs(one_side) / np.maximum(cv2.GaussianBlur(near, (0, 0), CORNER_REACH * SCALE), 0.02) / SCALE
+        corner = cv2.GaussianBlur(np.clip((one_side - CORNER) / CORNER, 0, 1), (0, 0), SCALE)
+        bent = np.maximum(bent, corner)
+        pointed = edge_distance(np.pad(enlarge_mask(mask, CORNER_BLUR, corners=CORNER_BOOST), SCALE * PAD))
+        stepped += (pointed - stepped) * np.clip(corner * 1.5, 0, 1)
+        # Mixing the masks would leave something half transparent between the two lines
+        distance = straight * (1 - bent) + stepped * bent
+        rounded = np.clip(distance * 0.4 + 0.5, 0, 1) * (1 - thin) + rounded * thin
+    border = SCALE * PAD
+    rounded = rounded[border:-border, border:-border]
+    if lips is not None and lips.any():
+        # The corners of his mouth are pointy, and only a few pixels wide
+        near = np.clip(enlarge(cv2.dilate(lips.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(np.float32), 0.7, 'constant') * 1.5, 0, 1)
+        rounded += (enlarge_mask(mask, LIP_BLUR, corners=LIP_BOOST) - rounded) * near
+    smooth = np.maximum(rounded, lines)
+    smooth = np.maximum(smooth, draw_lost(whole, smooth))
+    if gaps and has_gaps(whole):
+        border, near = 2 * SCALE, np.pad(whole, 2, 'edge')
+        lost = draw_lost(~near, np.pad(1 - smooth, border, 'edge'), 0.7, 2, near)
+        smooth = np.minimum(smooth, 1 - lost[border:-border, border:-border])
+    return smooth
+
+
+def join_gaps(mask):
+    """A narrow gap, such as between his hand and his leg, is often interrupted by a pixel or two which are a mix of both sides.
+    Returns Klaymen's mask with the gaps going on there."""
+    if not has_gaps(mask):
+        return mask
+    empty = np.pad(~mask, 2, 'edge').astype(np.uint8)
+    narrow = (empty & ~cv2.dilate(cv2.morphologyEx(empty, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)), np.ones((3, 3), np.uint8)))[2:-2, 2:-2]
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(narrow)
+    points = [np.argwhere(labels == i) for i in range(1, count)]
+    joined = np.zeros(mask.shape, np.uint8)
+    for i, a in enumerate(points):
+        for b in points[i + 1:]:
+            if max(len(a), len(b)) < 2:
+                continue
+            distance = np.linalg.norm(a[:, None] - b[None], axis=2)
+            if distance.min() < 3.3:
+                first, last = np.unravel_index(distance.argmin(), distance.shape)
+                cv2.line(joined, a[first][::-1].tolist(), b[last][::-1].tolist(), 1)
+    joined = (joined > 0) & mask
+    return mask & ~joined if np.count_nonzero(joined) <= 8 else mask  # More than that is only noise
+
+
+def continue_cut(mask):
+    """Adds a border around a mask. Where its box cuts something off, that goes on in the border, or the cut would be rounded off."""
+    solid = np.pad(mask, PAD)
+    for turn in range(4):
+        side = np.rot90(solid, turn)  # A view, so this changes the mask
+        first, inner = side[PAD], side[min(PAD + 3, side.shape[0] - PAD - 1)]
+        edges = np.flatnonzero(np.diff(np.pad(first, 1).astype(np.int8)))
+        for left, right in edges.reshape(-1, 2):
+            # Something round gets wider further inside, what's cut off doesn't
+            if inner[max(left - 2, 0):right + 2].sum() <= right - left + 1:
+                side[:PAD, left:right] = True
+        # Single missing pixels in the last row aren't gaps which go on
+        gaps = np.flatnonzero(np.diff((~side[0]).astype(np.int8)))
+        for left, right in zip(gaps[1::2] + 1, gaps[2::2] + 1):
+            if right - left <= 3 and side[PAD + 1, left:right].all():
+                side[:PAD, left:right] = True
+    return solid
+
+
+def outline(mask):
+    """Turns the pixel steps of an object into smooth lines, like Klaymen's"""
+    border = SCALE * PAD
+    return smooth_outline(continue_cut(mask))[border:-border, border:-border]
 
 
 def enlarge(image, blur=0.0, mode='edge'):
@@ -248,6 +742,57 @@ def restore_light(image, original, solid):
     border = SCALE * PAD
     error = cv2.resize(error, None, fx=SCALE, fy=SCALE, interpolation=cv2.INTER_CUBIC)[border:-border, border:-border]
     return np.clip(image + error[..., None], 0, 255)
+
+
+def fade_light(image, pixels, colors):
+    """Light has no outline, it fades out, and the upscaler makes its lines look like clay. So half of it is the original
+    without its dots, and more where it's dim. Returns the new picture and its mask."""
+    solid = (pixels > 0).astype(np.float32)
+
+    def original(blur):
+        light = enlarge(colors[pixels][..., ::-1] * solid[..., None], blur, 'constant')
+        return np.clip(light / np.maximum(enlarge(solid, blur, 'constant'), 0.1)[..., None], 0, 255)
+
+    bright = np.clip((cv2.GaussianBlur(image.max(axis=2), (0, 0), SCALE / 2) - 70) / 110, 0, 1)
+    fade = np.clip(distance_transform_edt(np.pad(outline(pixels > 0) > 0.5, 1))[1:-1, 1:-1] / (2 * SCALE), 0, 1).astype(np.float32)
+    bright, fade = (n * n * (3 - 2 * n) for n in (bright, fade))
+    lines = np.maximum(original(1.0), image * bright[..., None])
+    soft = original(0.8)
+    soft += 0.8 * (soft - cv2.GaussianBlur(soft, (0, 0), SCALE))
+    return (lines + soft) / 2, fade
+
+
+def draw_sparks(pixels, colors):
+    """Sparks are single pixels, which the upscaler joins into a lump of clay. Makes each a soft dot. Returns the picture and its mask."""
+    solid = np.pad(pixels > 0, PAD).astype(np.float32)
+    picture = np.pad(colors[pixels][..., ::-1], ((PAD, PAD), (PAD, PAD), (0, 0))).astype(np.float32) * solid[..., None]
+    solid, picture = (cv2.GaussianBlur(a.repeat(SCALE, 0).repeat(SCALE, 1), (0, 0), 0.42 * SCALE) for a in (solid, picture))
+    border = SCALE * PAD
+    image = picture / np.maximum(solid, 0.02)[..., None]
+    return image[border:-border, border:-border], np.clip(1.25 * solid, 0, 1)[border:-border, border:-border]
+
+
+def draw_sign(image, pixels, colors):
+    """The triangles around the cannon's screen are light, with a dark outline of only a few pixels, which became dashes.
+    Draws it anew with an even width. Returns the new picture and its mask."""
+    border = 2 * SCALE
+    light = np.pad(brightness(colors[pixels]) * (pixels > 0), 2)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((light > 110).astype(np.uint8))
+    frame = labels == 1 + stats[1:, cv2.CC_STAT_AREA].argmax()
+    _, outside = cv2.connectedComponents((~frame).astype(np.uint8), connectivity=4)
+    triangle = outside != outside[0, 0]
+    whole = cv2.dilate(triangle.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))) > 0
+    ring = light[whole & ~triangle & (light > 0)]
+    dark = np.percentile(ring, 25) if len(ring) else 0
+    inner, outer = (outline(mask)[border:-border, border:-border] for mask in (triangle, whole))
+    # Next to the outline the light color is mixed with the dark one, continue it from further inside
+    inside = distance_transform_edt(np.pad(inner > 0.5, 1, 'edge'))[1:-1, 1:-1]
+    nearest = distance_transform_edt(inside <= 1.5 * SCALE, return_indices=True)[1]
+    near = np.clip(2.5 - inside / SCALE, 0, 1)[..., None]
+    image = image * (1 - near) + cv2.GaussianBlur(image[nearest[0], nearest[1]], (0, 0), 2) * near
+    image = image * inner[..., None] + dark * (1 - inner[..., None])
+    # Many have nothing in the middle
+    return image, np.where(inside > 2 * SCALE, outline(pixels > 0), outer)
 
 
 def soft_shadow(pixels):
@@ -275,39 +820,382 @@ def soft_shadow(pixels):
     return np.clip(alpha, 0, 1)[border:-border, border:-border]
 
 
-def pack(work, out, colors, item):
-    pixels, kind = item['pixels'], item['kind']
+def without_shadow(pixels):
+    return np.where(pixels == SHADOW, 0, pixels)
+
+
+def add_shadow(image, solid, pixels, colors):
+    """Puts a picture with this mask in front of its soft shadow. Returns the new picture and its mask."""
+    shadow = soft_shadow(pixels) * (1 - solid)
+    alpha = solid + shadow
+    color = colors[SHADOW][::-1].astype(np.float32)
+    return (image * solid[..., None] + color * shadow[..., None]) / np.maximum(alpha, 1e-3)[..., None], alpha
+
+
+def pack(work, out, item):
+    pixels, kind = item['still'][0] if item['still'] else item['pixels'], item['kind']
+    colors = item['colors']
     border = SCALE * PAD
-    image = cv2.imread(f"{work}/up/{item['input']}.png")[border:-border, border:-border].astype(np.float32)
+    image = cv2.imread(f"{work}/up/{item['inputs'][0]}.png")[border:-border, border:-border].astype(np.float32)
     height, width = pixels.shape
-    if kind == 'room':
+    if kind in ('room', 'text'):
         alpha = np.ones(image.shape[:2], np.float32)
-    elif kind == 'piece':
+        if kind == 'text':
+            smooth = cv2.resize(colors[pixels][..., ::-1], None, fx=SCALE, fy=SCALE, interpolation=cv2.INTER_CUBIC)
+            image[TEXT_TOP * SCALE:] = smooth[TEXT_TOP * SCALE:]
+    elif kind in ('piece', 'object', 'shadowed'):
         # Pieces may be cut off by their bounding box, don't fade them out there
-        small = small_parts(pixels > 0)
-        alpha = straighten_outline(pixels > 0, small)
+        solid = (without_shadow(pixels) if kind == 'shadowed' else pixels) > 0
+        small = small_parts(solid)
+        alpha = outline(solid)
         # Next to the outline the colors are mixed with what's behind the piece, continue the ones from further inside
-        solid = np.pad((pixels > 0).repeat(SCALE, 0).repeat(SCALE, 1) & (alpha > 0.5), 1, 'edge')
+        solid = np.pad(solid.repeat(SCALE, 0).repeat(SCALE, 1) & (alpha > 0.5), 1, 'edge')
         inside = distance_transform_edt(solid)[1:-1, 1:-1] > SCALE * 0.75
         if inside.any():
             nearest = distance_transform_edt(~inside, return_indices=True)[1]
             smooth = cv2.GaussianBlur(image[nearest[0], nearest[1]], (0, 0), 2)
             image = np.where(inside[..., None], image, smooth * (1 - small[..., None]) + image * small[..., None])
+        if kind == 'shadowed':
+            image, alpha = add_shadow(image, alpha, pixels, colors)
+    elif kind == 'glow':
+        image, alpha = fade_light(image, pixels, colors)
+    elif kind == 'sparks':
+        image, alpha = draw_sparks(pixels, colors)
+    elif kind == 'sign':
+        image, alpha = draw_sign(image, pixels, colors)
     elif kind == 'cursor':
         alpha = enlarge_mask(pixels > 0, 0.7)
+    elif kind == 'letters':
+        # The clay around a letter is never quite the color of the page, so it fades out within the last pixels
+        inside = distance_transform_edt(np.pad((pixels > 0).repeat(SCALE, 0).repeat(SCALE, 1), 1, 'edge'))[1:-1, 1:-1]
+        alpha = cv2.GaussianBlur(np.clip(inside / (SCALE * LETTER_FADE), 0, 1).astype(np.float32), (0, 0), 2)
     else:
-        original = cv2.imread(f"{work}/in/{item['input']}.png")[PAD:-PAD, PAD:-PAD].astype(np.float32)
-        image = restore_light(image, original, body(pixels))
-        a = smooth_outline(body(pixels, keep_corners=True))
-        s = soft_shadow(pixels) * (1 - a)
-        alpha = a + s
-        shadow_color = colors[SHADOW][::-1].astype(np.float32)
-        image = (image * a[..., None] + shadow_color * s[..., None]) / np.maximum(alpha, 1e-3)[..., None]
+        def finished(name):
+            upscaled = cv2.imread(f'{work}/up/{name}.png')[border:-border, border:-border].astype(np.float32)
+            return restore_light(upscaled, cv2.imread(f'{work}/in/{name}.png')[PAD:-PAD, PAD:-PAD].astype(np.float32), body(pixels))
+
+        image = finished(item['inputs'][0])
+        if item['still']:
+            moved = hold_still(item, colors)[2][PAD:-PAD, PAD:-PAD]
+            still = finished(item['inputs'][1])
+            image = still + (image - still) * np.clip(enlarge(moved), 0, 1)[..., None]
+            image = np.clip(add_light(image, enlarge(light_change(item, colors, moved))), 0, 255)
+        if item['cut']:
+            pixels, image = continue_left(pixels), np.pad(image, ((0, 0), (border, 0), (0, 0)), 'edge')
+        a = smooth_outline(join_gaps(body(pixels, keep_corners=True)), find_lips(pixels, colors), gaps=True)
+        image, alpha = add_shadow(image, a, pixels, colors)
+        if item['cut']:
+            image, alpha = image[:, border:], alpha[:, border:]
     bgra = np.dstack([image, alpha * 255]).clip(0, 255).round().astype(np.uint8)
     bgra[bgra[..., 3] == 0] = 0
-    data = b'NHD1' + struct.pack('<HH', width, height) + bgra.tobytes()
-    with open(f"{out}/{item['name']}.hdz", 'wb') as f:
+    folder = f'{work}/klaymen' if kind == 'klaymen' else out
+    write_art(f"{folder}/{item['name']}.hdz", bgra)
+
+
+def write_art(path, bgra):
+    height, width = bgra.shape[:2]
+    data = b'NHD1' + struct.pack('<HH', width // SCALE, height // SCALE) + bgra.tobytes()
+    with open(path, 'wb') as f:
         f.write(gzip.compress(data, 1, mtime=0))
+
+
+def read_art(path):
+    with gzip.open(path) as f:
+        data = f.read()
+    width, height = struct.unpack_from('<HH', data, 4)
+    return np.frombuffer(data, np.uint8, offset=8).reshape(height * SCALE, width * SCALE, 4)
+
+
+class Steady:
+    """Finds the parts of an animation which don't change, and averages them. The upscaler draws them differently every time.
+
+    Only what looks the same in all frames in between is averaged. So nothing is frozen, and slow movements stay smooth."""
+
+    def __init__(self, colors, frames):
+        """frames: (pixels, x, y, name, weight)"""
+        self.frames, self.cache = frames, {}
+        self.left, self.top = min(f[1] for f in frames) - PAD, min(f[2] for f in frames) - PAD
+        size = (max(f[2] + f[0].shape[0] for f in frames) + PAD - self.top, max(f[1] + f[0].shape[1] for f in frames) + PAD - self.left)
+        self.solid, self.light, self.images, self.masks, self.shadows = [], [], [], [], []
+        for pixels, x, y, *_ in frames:
+            whole = np.zeros(size, np.uint8)
+            whole[y - self.top:y - self.top + pixels.shape[0], x - self.left:x - self.left + pixels.shape[1]] = pixels
+            image = colors[whole][..., ::-1].astype(np.float32)
+            self.images.append(image)
+            self.solid.append(body(whole))
+            self.light.append(brightness(image))
+            self.masks.append(cv2.GaussianBlur(self.solid[-1].astype(np.float32), (0, 0), 2.5))
+            self.shadows.append(cv2.GaussianBlur((whole == SHADOW).astype(np.float32), (0, 0), 2))
+
+    def same(self, a, b):
+        """Returns where two frames show the same, 0 to 1. The limits are above what the dots of the dithering change."""
+        key = min(a, b), max(a, b)
+        if key not in self.cache:
+            both = (self.solid[a] & self.solid[b]).astype(np.float32)
+            weight = cv2.GaussianBlur(both, (0, 0), 2.5)
+            color = np.abs(cv2.GaussianBlur((self.images[a] - self.images[b]) * both[..., None], (0, 0), 2.5)).max(axis=2)
+            color = color / np.maximum(weight, 0.25) * (weight > 0.05)
+            change = np.maximum((color - 3.5) / 3, (np.abs(self.masks[a] - self.masks[b]) - 0.055) / 0.045)
+            change = np.clip(np.maximum(change, (np.abs(self.shadows[a] - self.shadows[b]) - 0.1) / 0.1), 0, 1)
+            change = cv2.dilate(change, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+            if len(self.cache) > REACH ** 2 * 4:
+                del self.cache[next(iter(self.cache))]
+            self.cache[key] = 1 - np.clip(cv2.GaussianBlur(change, (0, 0), 1.5), 0, 1)
+        return self.cache[key]
+
+    def still_part(self, a, b):
+        solid = self.solid[a] | self.solid[b]
+        return float(self.same(a, b)[solid].mean()) if solid.any() else 0.0
+
+    def similar(self, frame, loop):
+        """Returns the frames to average with this one, and how much each counts at every pixel"""
+        count = len(self.frames)
+        found = [(frame, np.ones(self.solid[0].shape, np.float32))]
+        for step in (-1, 1):
+            still = found[0][1]
+            for distance in range(1, min(REACH, (count - 1) // 2 if loop else count) + 1):
+                other = frame + step * distance
+                if loop:
+                    other %= count
+                elif not 0 <= other < count:
+                    break
+                still = np.minimum(still, self.same(frame, other))
+                weight = np.clip((still - 0.3) / 0.7, 0, 1)
+                if not weight[self.solid[frame] | self.solid[other]].any():
+                    break
+                found.append((other, weight))
+        return [(other, weight * self.frames[other][4]) for other, weight in found]
+
+    def light_change(self, frame, similar):
+        total, light = np.zeros_like(self.light[0]), np.zeros_like(self.light[0])
+        for other, weight in similar:
+            weight = weight * self.solid[other]
+            light += self.light[other] * weight
+            total += weight
+        still = np.clip((total - self.frames[frame][4]) / 2, 0, 1) * self.solid[frame]
+        change = soften_light(self.light[frame] - light / np.maximum(total, 1e-3), still)
+        edge = np.clip(cv2.GaussianBlur(still.astype(np.float32), (0, 0), LIGHT_BLUR) * 1.5, 0, 1)
+        return strengthen_light(change, still > 0.5) * edge
+
+    def average(self, frame, loop, read):
+        """Returns the finished picture of a frame. read: returns the upscaled picture for a name"""
+        pixels, x, y, name, _ = self.frames[frame]
+        similar = self.similar(frame, loop)
+        if len(similar) == 1:
+            return read(name)
+        height, width = pixels.shape
+
+        def part(values):  # The part of this frame, enlarged
+            top, left = y - self.top, x - self.left
+            border = SCALE * PAD
+            values = values[top - PAD:top + height + PAD, left - PAD:left + width + PAD]
+            return cv2.resize(values, None, fx=SCALE, fy=SCALE, interpolation=cv2.INTER_LINEAR)[border:-border, border:-border]
+
+        total, weights = np.zeros((height * SCALE, width * SCALE, 4), np.float32), np.zeros((height * SCALE, width * SCALE), np.float32)
+        for other, weight in similar:
+            weight = part(weight)
+            weights += weight
+            other_pixels, other_x, other_y, other_name, _ = self.frames[other]
+            dx, dy = other_x - x, other_y - y
+            x0, x1 = max(0, dx) * SCALE, min(width, dx + other_pixels.shape[1]) * SCALE
+            y0, y1 = max(0, dy) * SCALE, min(height, dy + other_pixels.shape[0]) * SCALE
+            if x0 >= x1 or y0 >= y1:
+                continue
+            image = read(other_name)[y0 - dy * SCALE:y1 - dy * SCALE, x0 - dx * SCALE:x1 - dx * SCALE].astype(np.float32)
+            image[..., :3] *= image[..., 3:] / 255
+            total[y0:y1, x0:x1] += image * weight[y0:y1, x0:x1, None]
+        total /= weights[..., None]
+        image = total[..., :3] / np.maximum(total[..., 3:] / 255, 1e-3)
+        image = add_light(image, part(self.light_change(frame, similar)))
+        bgra = np.dstack([image, total[..., 3]]).clip(0, 255).round().astype(np.uint8)
+        bgra[bgra[..., 3] == 0] = 0
+        return bgra
+
+
+def between(values, low, high):
+    return np.clip((values - low) / (high - low), 0, 1)
+
+
+def ellipse(size):
+    return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
+
+
+def largest(change):
+    """Returns the largest change of the three colors. Much faster than NumPy's max."""
+    blue, green, red = cv2.split(cv2.absdiff(change, 0.0))
+    return cv2.max(cv2.max(blue, green), red)
+
+
+def find_lips(pixels, colors):
+    """Returns the mask of his lips, which are a brighter red than his shirt"""
+    image = colors[pixels].astype(int)
+    red = (pixels > 0) & (image[..., 0] - image[..., 1] > 85)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(red.astype(np.uint8))
+    return (stats[:, cv2.CC_STAT_AREA] >= 12)[labels] & red
+
+
+def find_eyes(image):
+    """Finds small dark spots with light skin around them, with some space around them. For pictures of half the size."""
+    light = cv2.GaussianBlur(brightness(image), (0, 0), 0.7)
+    around = cv2.morphologyEx(light, cv2.MORPH_CLOSE, ellipse(17))
+    red = cv2.dilate((image[..., 2] - image[..., 1] > 70).astype(np.uint8), np.ones((3, 3), np.uint8))
+    spots = ((around - light > 30) & (around > 95) & (red == 0)).astype(np.uint8)
+    return cv2.dilate(cv2.morphologyEx(spots, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)), ellipse(15)).astype(np.float32)
+
+
+class Moving:
+    """Follows the parts of an animation which move, and averages their fine detail. The upscaler draws it differently every time.
+
+    Light, shading and outline stay those of each picture. Fast movements can't be followed, those stay as they are.
+    The movement is measured at half the size of the finished pictures."""
+
+    def __init__(self, colors, frames, pictures):
+        """frames: (pixels, x, y, ...), pictures: the finished pictures"""
+        self.palette, self.frames, self.pictures = colors, frames, pictures
+        self.left, self.top = min(f[1] for f in frames) - PAD, min(f[2] for f in frames) - PAD
+        size = (max(f[2] + f[0].shape[0] for f in frames) + PAD - self.top, max(f[1] + f[0].shape[1] for f in frames) + PAD - self.left)
+        self.y, self.x = np.mgrid[0:size[0] * 2, 0:size[1] * 2].astype(np.float32)
+        self.colors, self.traces, images = {}, {}, []
+        for (pixels, x, y, *_), picture in zip(frames, pictures):
+            x, y = x - self.left, y - self.top
+            alpha = picture[..., 3:].astype(np.float32) / 255
+            image = cv2.resize(picture[..., :3] * alpha + BACKGROUND * (1 - alpha), None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+            images.append(np.full((*self.x.shape, 3), BACKGROUND.astype(np.uint8)))
+            images[-1][y * 2:y * 2 + image.shape[0], x * 2:x * 2 + image.shape[1]] = image.round()
+        self.tracker = tracking.Tracker(images)
+
+    def original(self, frame):
+        """Returns the original's colors and where he is, a bit blurred"""
+        if frame not in self.colors:
+            pixels, x, y, *_ = self.frames[frame]
+            x, y = x - self.left, y - self.top
+            whole = np.zeros((self.x.shape[0] // 2, self.x.shape[1] // 2), np.uint8)
+            whole[y:y + pixels.shape[0], x:x + pixels.shape[1]] = pixels
+            solid = body(whole).astype(np.float32)
+            weight = cv2.GaussianBlur(solid, (0, 0), 1.2)
+            color = self.palette[whole][..., ::-1].astype(np.float32) * solid[..., None]
+            color = cv2.GaussianBlur(color, (0, 0), 1.2) / np.maximum(weight, 0.1)[..., None]
+            self.colors[frame] = cv2.resize(np.dstack([color, weight]), None, fx=2, fy=2, interpolation=cv2.INTER_LINEAR)
+        return self.colors[frame]
+
+    def pull(self, frame, x, y, image, method):
+        """Returns another frame's picture with everything moved to where it is in this one. x, y: in the finished size"""
+        left, top = (self.frames[frame][1] - self.left) * SCALE, (self.frames[frame][2] - self.top) * SCALE
+        return cv2.remap(image, x - left, y - top, method, borderMode=cv2.BORDER_CONSTANT)
+
+    def trace(self, a, b):
+        """Returns where every pixel of frame a is in frame b, and how far that can be trusted, 0 to 1"""
+        if (a, b) not in self.traces:
+            x, y, back_x, back_y = (n.astype(np.float32) for n in self.tracker.step(a, b))
+            there, here = cv2.remap(self.original(b), x, y, cv2.INTER_LINEAR), self.original(a)
+            both = np.minimum(here[..., 3], there[..., 3])
+            change = (here[..., :3] - there[..., :3]) * both[..., None]
+            light = cv2.GaussianBlur(change, (0, 0), 6) / np.maximum(cv2.GaussianBlur(both, (0, 0), 6), 0.05)[..., None]
+            detail = largest(change - light * both[..., None])
+            solid = self.pull(b, x * 2 + 0.5, y * 2 + 0.5, (self.pictures[b][..., 3] > 250).astype(np.float32), cv2.INTER_LINEAR)
+            wrong = np.maximum.reduce([
+                between(cv2.GaussianBlur(detail, (0, 0), 1), 7.7, 14), between(largest(light), 21, 35),
+                between(self.tracker.way_back(x, y, back_x, back_y), 0.5, 1),
+                between(np.abs(here[..., 3] - there[..., 3]), 0.15, 0.3), 1 - between(solid, 0.9, 1)]).astype(np.float32)
+            wrong = cv2.GaussianBlur(cv2.dilate(wrong, np.ones((3, 3), np.uint8)), (0, 0), 1.2)
+            self.traces[a, b] = x, y, np.clip(1 - wrong * 1.1, 0, 1)
+        return self.traces[a, b]
+
+    def average(self, frame):
+        """Returns the finished picture of a frame"""
+        pixels, x, y, *_ = self.frames[frame]
+        picture = self.pictures[frame]
+        own = picture[..., :3].astype(np.float32)
+        height, width = picture.shape[:2]
+        top, left = (y - self.top) * 2, (x - self.left) * 2
+
+        def part(values):  # The part of this frame
+            return values[top:top + height // 2, left:left + width // 2]
+
+        def enlarged(values):
+            values = values[top - 2:top + height // 2 + 2, left - 2:left + width // 2 + 2]
+            return cv2.resize(values, None, fx=2, fy=2, interpolation=cv2.INTER_LINEAR)[4:-4, 4:-4]
+
+        def half(values):
+            return cv2.resize(values, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+
+        def double(values):
+            return cv2.resize(values, None, fx=2, fy=2, interpolation=cv2.INTER_LINEAR)
+
+        total, weights, eyes = np.zeros_like(own), np.ones(own.shape[:2], np.float32), None
+        for step in (-1, 1):
+            trust = part(np.ones_like(self.x)) * half((picture[..., 3] > 0).astype(np.float32))
+            for other in range(frame + step, frame + step * (MOVE_REACH + 1), step):
+                if not 0 <= other < len(self.frames):
+                    break
+                to_x, to_y, trusted = self.trace(frame, other)
+                trust = np.minimum(trust, part(trusted))
+                if trust.max() < 0.05:
+                    break
+                pulled = self.pull(other, enlarged(to_x) * 2 + 0.5, enlarged(to_y) * 2 + 0.5, self.pictures[other][..., :3], cv2.INTER_CUBIC)
+                change = pulled.astype(np.float32) - own
+                light = cv2.GaussianBlur(half(change) * trust[..., None], (0, 0), 4)
+                change -= double(light / np.maximum(cv2.GaussianBlur(trust, (0, 0), 4), 0.02)[..., None])
+                # Eyes which close aren't a movement, and nothing may be mixed with what was behind it
+                if eyes is None:
+                    eyes = find_eyes(half(own))
+                strong = cv2.GaussianBlur(half(largest(change)) * np.minimum(1, trust * 2), (0, 0), 1)
+                near_eyes = np.maximum(eyes, find_eyes(half(np.clip(own + change, 0, 255))))
+                different = np.maximum(cv2.dilate(between(strong, 11, 17.6) * near_eyes, ellipse(17)),
+                                       cv2.dilate(between(strong, 22, 35.2), ellipse(9)))
+                weight = double(trust * (1 - np.clip(cv2.GaussianBlur(different, (0, 0), 1.5) * 1.2, 0, 1)))
+                total += change * weight[..., None]
+                weights += weight
+        self.tracker.forget(frame - MOVE_REACH)
+        for key in [key for key in self.traces if min(key) < frame - MOVE_REACH]:
+            del self.traces[key]
+        self.colors.pop(frame - MOVE_REACH, None)
+        if eyes is None:
+            return picture
+        image = np.clip(own + total / weights[..., None], 0, 255).round().astype(np.uint8)
+        image[picture[..., 3] == 0] = 0
+        return np.dstack([image, picture[..., 3]])
+
+
+def follow_movement(colors, frames, pictures, length=24):
+    """Averages an animation along its movement, in stretches which overlap. He walks far in some, that would need a lot of memory."""
+    result = []
+    for start in range(0, len(frames), length):
+        first, last = max(0, start - MOVE_REACH), start + length + MOVE_REACH
+        moving = Moving(colors, frames[first:last], pictures[first:last])
+        result += [moving.average(i - first) for i in range(start, min(start + length, len(frames)))]
+    return result
+
+
+def finish_animation(work, out, colors, standing, animation):
+    """Writes the finished pictures of one of Klaymen's animations and returns their names.
+
+    standing: the animations in which he stands still. Most others start or end like one of them, so that nothing jumps."""
+    cv2.setNumThreads(1)
+    read = functools.lru_cache(maxsize=2 * REACH + 20)(lambda name: read_art(f'{work}/klaymen/{name}.hdz'))
+
+    def similar_standing(frame):
+        best, found = 0.3, []
+        for frames in standing:
+            part = Steady(colors, [frame, frames[0]]).still_part(0, 1)
+            if part > best:
+                best, found = part, frames
+        return found
+
+    if any(animation[0][3] == frames[0][3] for frames in standing) or len(animation) < 2:
+        pictures = [read(frame[3]) for frame in animation]
+    else:
+        before, after = similar_standing(animation[0]), similar_standing(animation[-1])
+        steady = Steady(colors, before + animation + after)
+        parts = [steady.still_part(i - 1, i) for i in range(1, len(animation))]
+        loop = not before and not after and steady.still_part(len(animation) - 1, 0) >= np.median(parts)
+        pictures = [steady.average(len(before) + i, loop, read) for i in range(len(animation))]
+        pictures = follow_movement(colors, animation, pictures)
+    names = []
+    for picture in pictures:
+        names.append(hashlib.md5(picture.tobytes() + repr(picture.shape).encode()).hexdigest()[:16])
+        write_art(f'{out}/{names[-1]}.hdz', picture)
+    return names
 
 
 def room_pieces(game, colors):
@@ -329,7 +1217,11 @@ def room_pieces(game, colors):
             area = room[top + 256:top + 256 + height, left + 256:left + 256 + width]
             area[pixels > 0] = pixels[pixels > 0]
             if first is None:
-                first = room[256:-256, 256:-256]
+                first = room[256:-256, 256:-256].copy()
+            # Now what's around the room is mirrored with the piece in it
+            room = np.pad(room[256:-256, 256:-256], 256, 'reflect')
+            area = room[top + 256:top + 256 + height, left + 256:left + 256 + width]
+            area[pixels > 0] = pixels[pixels > 0]
             context = room[top + 256 - PAD:top + 256 + height + PAD, left + 256 - PAD:left + 256 + width + PAD]
             if flipped:
                 context, pixels = context[:, ::-1], pixels[:, ::-1]
@@ -338,8 +1230,45 @@ def room_pieces(game, colors):
             behind = first
 
 
-def upscale(work, args, model, keys):
-    todo = [k for k in keys if not os.path.exists(f'{work}/up/{k}.png')]
+def place_piece(room, pixels, left, top, colors):
+    """Returns the piece in its place in the room, with a border"""
+    height, width = pixels.shape
+    room = room.copy()
+    room[top:top + height, left:left + width][pixels > 0] = pixels[pixels > 0]
+    area = add_border(room)[top:top + height + 2 * PAD, left:left + width + 2 * PAD]
+    return np.ascontiguousarray(colors[area][..., ::-1])
+
+
+def place_letters(page, pixels, colors, left, top, right, bottom):
+    """Returns the letters on the even part of their page, which is mirrored until it's large enough"""
+    height, width = pixels.shape
+    part = page[top:bottom, left:right]
+    part = np.pad(part, ((0, max(0, height - part.shape[0])), (0, max(0, width - part.shape[1]))), 'symmetric')
+    return place_piece(part[:height, :width], pixels, 0, 0, colors)
+
+
+@functools.lru_cache(None)
+def cursors():
+    """Collects the mouse cursors from the engine's code"""
+    found = set()
+    for path in glob.glob(f'{ENGINE}/**/*.cpp', recursive=True):
+        with open(path, errors='replace') as f:
+            found |= {int(h, 16) for h in re.findall(r'insert\w*Mouse\((0x[0-9A-Fa-f]+)', f.read())}
+    return found
+
+
+@functools.lru_cache(None)
+def signs():
+    """Collects the triangles around the cannon's screen from the engine's code"""
+    with open(f'{ENGINE}/modules/module3000_sprites.cpp', errors='replace') as f:
+        code = f.read()
+    lists = re.findall(r'SymbolArrowFileHashes\d\[\] = \{(.*?)\}', code, re.DOTALL)
+    lists += re.findall(r'AsScene3009\w+Indicator::AsScene3009\w+Indicator.*?createSurface1\((.*?),', code, re.DOTALL)
+    return {int(h, 16) for h in re.findall(r'0x[0-9A-Fa-f]+', ' '.join(lists))}
+
+
+def upscale(work, args, model, keys, kind='png'):
+    todo = [k for k in keys if not os.path.exists(f'{work}/up/{k}.{kind}')]
     batch, result = f'{work}/batch', f'{work}/batch-out'
     # In batches, the upscaler slows down badly when it runs out of video memory
     for i in range(0, len(todo), 400):
@@ -349,10 +1278,10 @@ def upscale(work, args, model, keys):
         for k in todo[i:i + 400]:
             shutil.copy(f'{work}/in/{k}.png', batch)
         subprocess.run([args.upscaler, '-i', batch, '-o', result, '-n', model, '-m', args.models,
-                        '-s', str(SCALE), '-t', '1024', '-j', '1:1:4'], check=True, stderr=subprocess.DEVNULL)
+                        '-s', str(SCALE), '-t', '1024', '-j', '1:1:4', '-f', kind], check=True, stderr=subprocess.DEVNULL)
         if len(os.listdir(result)) < len(todo[i:i + 400]):
             sys.exit('The upscaler failed, does this computer have a graphics card with Vulkan?')
-        for path in glob.glob(f'{result}/*.png'):
+        for path in glob.glob(f'{result}/*.{kind}'):
             shutil.move(path, f'{work}/up/{os.path.basename(path)}')
         print(f'Upscaled {min(i + 400, len(todo))} of {len(todo)}', flush=True)
     for folder in (batch, result):
@@ -367,9 +1296,10 @@ def main():
     parser.add_argument('--model', default='neverhood-x4')
     parser.add_argument('--work', default=os.path.join(ROOT, 'work'))
     parser.add_argument('--out', default=os.path.join(ROOT, 'hd'))
+    parser.add_argument('--everything', action='store_true', help='also create a rough version of the rest of the game')
     args = parser.parse_args()
     args.upscaler, args.models, work, out = map(os.path.abspath, (args.upscaler, args.models, args.work, args.out))
-    for folder in (f'{work}/in', f'{work}/up', out):
+    for folder in (f'{work}/in', f'{work}/up', f'{work}/klaymen', out):
         os.makedirs(folder, exist_ok=True)
 
     game = blb.Game(args.game)
@@ -382,42 +1312,108 @@ def main():
     for model in {args.model, characters}:
         with open(os.path.join(args.models, model + '.bin'), 'rb') as f:
             contents[model] = hashlib.md5(f.read()).hexdigest()  # Part of the cache key, a retrained model may have the same name
-    items, index = {}, []
+    items, index, palettes = {}, [], [colors.tobytes()]
 
-    def add(file_hash, frame, pixels, kind, context=None):
+    def add_line(file_hash, frame, name, own=colors):
+        """The number of the palette is only needed if it isn't the first room's"""
+        if own.tobytes() not in palettes:
+            palettes.append(own.tobytes())
+        number = palettes.index(own.tobytes())
+        index.append(f'{file_hash:08X} {frame} {name}' + (f' {number}' if number else ''))
+
+    def add(file_hash, frame, pixels, kind, context=None, still=(), own=colors):
         content = pixels.tobytes() + repr((pixels.shape, kind)).encode()
         if context is not None:
             content += context.tobytes()
+        content += b''.join(p.tobytes() for p in still)
+        cut = kind == 'klaymen' and is_cut_off(file_hash, pixels)
+        content += b'cut' * cut
+        if own.tobytes() != palettes[0]:
+            content += own.tobytes()
         name = hashlib.md5(content).hexdigest()[:16]
         model = characters if kind == 'klaymen' else args.model
-        items.setdefault(name, dict(name=name, pixels=pixels, kind=kind, context=context, upscaler=model, model=contents[model]))
-        index.append(f'{file_hash:08X} {frame} {name}')
+        items.setdefault(name, dict(name=name, pixels=pixels, colors=own, kind=kind, context=context, still=still, cut=cut, upscaler=model, model=contents[model]))
+        if kind != 'klaymen':
+            add_line(file_hash, frame, name, own)
+        return name
 
     add(ROOM, 0, blb.bitmap(game.load(ROOM)[1])[0], 'room')
     add(CURSOR, 0, blb.bitmap(game.load(CURSOR)[1])[0], 'cursor')
     for file_hash, frame, pixels, context in room_pieces(game, colors):
         add(file_hash, frame, pixels, 'piece', context)
+    still, animations = {}, {}
+    for group in STILL:
+        frames = blb.animation(game.load(group[0])[1], group[0])
+        still.update(dict.fromkeys(group, frames))
     for file_hash in klaymen_animations():
         if file_hash in game.entries and file_hash not in [p[0] for p in PIECES]:
-            for frame, pixels in enumerate(blb.animation(game.load(file_hash)[1], file_hash)):
-                add(file_hash, frame, pixels, 'klaymen')
+            data = game.load(file_hash)[1]
+            frames = zip(blb.animation(data, file_hash), blb.frame_positions(data, file_hash))
+            animations[file_hash] = [(pixels, x, y, add(file_hash, frame, pixels, 'klaymen', still=still.get(file_hash, ())), 1)
+                                     for frame, (pixels, (x, y)) in enumerate(frames)]
+    standing = [[(*frame[:4], STILL_WEIGHT) for frame in animations[group[0]]] for group in STILL if group[0] in animations]
 
-    print(f'{len(index)} frames, {len(items)} unique images')
+    own_colors = {}
+    if args.everything:
+        done = {int(line.split()[0], 16) for line in index} | animations.keys()
+        with ProcessPoolExecutor(5, initializer=rooms.share, initargs=(args.game, ENGINE)) as pool:
+            files = [h for h, (_, entry) in game.entries.items() if entry[0] in (rooms.BITMAP, rooms.ANIMATION) and entry[1] != blb.ALIAS]
+            for names, frame, pixels, own, kind, room, position in itertools.chain(*pool.map(rooms.look_at, files, chunksize=8)):
+                names = [h for h in names if h not in done]
+                if not names:
+                    continue
+                context = None
+                if set(names) & cursors():
+                    kind = 'cursor'
+                elif set(names) & signs():
+                    kind = 'sign'
+                elif set(names) & set(SPARKS):
+                    kind = 'sparks'
+                elif names[0] in LETTERS:
+                    kind, (page, *part) = 'letters', LETTERS[names[0]]
+                    context = place_letters(blb.bitmap(game.load(page)[1])[0], pixels, own, *part)
+                elif TEXT in names:
+                    kind = 'text'
+                elif room:
+                    context = place_piece(blb.bitmap(game.load(room)[1])[0], pixels, *position, own)
+                if kind == 'klaymen':  # His colors are the same in every room, the last one is for highlights
+                    own = np.concatenate([own[:1], colors[1:SHADOW + 1], own[SHADOW + 1:-1], colors[-1:]])
+                    pixels = usual_fringe(pixels, own, colors)
+                elif kind == 'shadowed' and tuple(own[SHADOW]) == SHADOW_PLACEHOLDER:
+                    own = own.copy()
+                    own[SHADOW] = colors[SHADOW]
+                name = add(names[0], frame, pixels, kind, context, own=own)
+                if kind == 'klaymen':
+                    animations.setdefault(names[0], []).append((pixels, *position, name, 1))
+                    own_colors[names[0]] = own
+                else:
+                    for other in names[1:]:
+                        add_line(other, frame, name, own)
+
+    print(f'{len(index) + sum(map(len, animations.values()))} frames, {len(items)} unique images')
     images = list(items.values())
     with ProcessPoolExecutor(6) as pool:
-        for item, name in zip(images, pool.map(functools.partial(prepare, work, colors), images, chunksize=16)):
-            item['input'] = name
+        for item, names in zip(images, pool.map(functools.partial(prepare, work), images, chunksize=16)):
+            item['inputs'] = names
         for model in contents:
-            upscale(work, args, model, sorted({item['input'] for item in images if item['upscaler'] == model}))
-        list(pool.map(functools.partial(pack, work, out, colors), images, chunksize=8))
-    keep = {item['name'] for item in images}
+            upscale(work, args, model, sorted({name for item in images if item['upscaler'] == model for name in item['inputs']}))
+        list(pool.map(functools.partial(pack, work, out), images, chunksize=8))
+        # The longest ones first, so that none of them is left over at the end
+        order = sorted((h for h in animations if animations[h]), key=lambda h: -len(animations[h]))
+        used = [own_colors.get(h, colors) for h in order]
+        groups = [[] if h in own_colors else standing for h in order]
+        finish = functools.partial(finish_animation, work, out)
+        for file_hash, own, names in zip(order, used, pool.map(finish, used, groups, [animations[h] for h in order])):
+            for frame, name in enumerate(names):
+                add_line(file_hash, frame, name, own)
+    keep = {line.split()[2] for line in index}
     for path in glob.glob(f'{out}/*.hdz'):
         if os.path.basename(path)[:-4] not in keep:
             os.remove(path)
     with open(f'{out}/index.txt', 'w', newline='\n') as f:
         f.write('\n'.join(index) + '\n')
     with open(f'{out}/palette.bin', 'wb') as f:
-        f.write(colors.tobytes())
+        f.write(b''.join(palettes))
     print(f'Done: {out}')
 
 

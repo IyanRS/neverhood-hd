@@ -104,6 +104,7 @@ public:
 	uint getFrameCount() const { return _frames.size(); }
 	uint32 getFileHash() const { return _fileHash; }
 	bool hasRepl() const { return _replEnabled && _replOldColor != _replNewColor; }
+	bool isShadowHidden() const { return _replEnabled && _replOldColor == 64 && _replNewColor == 0; }
 	const AnimFrameInfo& getFrameInfo(int16 index) const { return _frames[index]; }
 	int16 getFrameIndex(uint32 frameHash);
 	void setReplEnabled(bool value) { _replEnabled = value; }

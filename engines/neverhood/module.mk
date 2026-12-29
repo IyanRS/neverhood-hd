@@ -11,6 +11,7 @@ MODULE_OBJS = \
 	gamevars.o \
 	graphics.o \
 	hdart.o \
+	hdvideo.o \
 	klaymen.o \
 	menumodule.o \
 	metaengine.o \

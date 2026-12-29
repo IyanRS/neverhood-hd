@@ -348,6 +348,12 @@ def smudges(image, r):
     return np.clip(image, 0, 255).astype(np.uint8)
 
 
+def darker(image, r):
+    """Other light on an RGB picture. The game's characters are darker than the rendered figures."""
+    image = (image.astype(np.float32) / 255) ** r.uniform(1, 1.7) * r.uniform(0.55, 1.1)
+    return (np.clip(image, 0, 1) * 255).astype(np.uint8)
+
+
 def camera_noise(small, values, r):
     """Fine noise from before the dithering, probably of the camera. Without this the model takes it for texture of the clay."""
     n = small.shape[0]
@@ -361,11 +367,12 @@ def camera_noise(small, values, r):
     return grain.astype(np.float32)
 
 
-def degrade(image, r, out_of_focus=0.0, seed=None):
+def degrade(image, r, out_of_focus=0.0, seed=None, plain=0.0):
     """Reduces an RGB picture to a quarter of its size and a small palette with dithering, like the game's art.
 
     Some rooms of the game are blurred, such as the first one. out_of_focus is how often to do that.
-    seed gives other noise and colors with the same r."""
+    seed gives other noise and colors with the same r. plain is how often every pixel just gets the nearest color of a
+    palette which was made for other pictures too, without dithering. The game's characters are like that."""
     n = image.shape[0] // 4
     image = image.astype(np.float32)
     if r.random() < out_of_focus:
@@ -374,21 +381,37 @@ def degrade(image, r, out_of_focus=0.0, seed=None):
         image = cv2.GaussianBlur(image, (0, 0), r.uniform(0.3, 1.6))
     small = cv2.resize(image, (n, n), interpolation=r.choice([cv2.INTER_AREA, cv2.INTER_AREA, cv2.INTER_LINEAR, cv2.INTER_CUBIC]))
     small = np.ascontiguousarray(np.clip(small, 0, 255), np.float32)
+    plain = r.random() < plain
     chosen = r.randint(0, 2 ** 31 - 1)
     values = np.random.RandomState(chosen if seed is None else seed)
-    if r.random() < 0.75:
-        small = np.ascontiguousarray(np.clip(small + camera_noise(small, values, r), 0, 255), np.float32)
+    if r.random() < (0.6 if plain else 0.75):
+        noise = camera_noise(small, values, r) * (0.7 if plain else 1)
+        small = np.ascontiguousarray(np.clip(small + noise, 0, 255), np.float32)
     # A picture has up to 256 colors, but only some of them are useful in this part of it
-    count = r.choice([12, 24, 40, 64, 96, 140, 180])
+    count = r.choice([40, 64, 96, 140] if plain else [12, 24, 40, 64, 96, 140, 180])
     pixels = small.reshape(-1, 3)
     pixels = pixels[values.choice(len(pixels), min(len(pixels), 1500), replace=False)]
-    pixels = (pixels + values.randn(*pixels.shape) * r.uniform(0, 5)).astype(np.float32)
+    pixels = (pixels + values.randn(*pixels.shape) * (r.uniform(2, 11) if plain else r.uniform(0, 5))).astype(np.float32)
     palette = cv2.kmeans(pixels, min(count, len(pixels) // 4), None, (3, 6, 1.0), 1, cv2.KMEANS_RANDOM_CENTERS)[2]
+    if not plain and r.random() < 0.15:  # A color is missing and mixed from dots of two very different ones
+        for color in pixels[:r.randint(1, 3)]:
+            palette = palette[np.linalg.norm(palette - color, axis=1) > r.uniform(30, 100)]
+            apart = values.randn(3)
+            apart *= r.uniform(50, 230) / np.linalg.norm(apart)
+            share = r.uniform(0.1, 0.5)
+            palette = np.vstack([palette, color + apart * share, color - apart * (1 - share)])
+    if plain and r.random() < 0.7:
+        # The palette has few dark colors, and they were chosen for something else. Dark skin turns green in the game
+        shift = np.array([-0.5, 1, -0.5]) if r.random() < 0.5 else values.randn(3)
+        shift = (shift - shift.mean()) / max(np.linalg.norm(shift - shift.mean()), 0.1) * r.uniform(5, 40)
+        light = palette.mean(axis=1, keepdims=True)
+        wrong = (light[:, 0] < r.uniform(50, 120)) & (values.rand(len(palette)) < r.uniform(0.2, 0.8))
+        palette[wrong] = (light + (palette - light) * r.uniform(0.2, 0.9) + shift)[wrong]
     palette = np.vstack([palette, values.uniform(0, 255, (r.randint(0, 24), 3))])
     # The game's colors only have 6 bits
     palette = np.clip(np.clip(palette / 4, 0, 63).round() * 4 + values.choice([0, 3]), 0, 255).astype(np.uint8)
     palette = np.ascontiguousarray(palette)
-    amount = r.choice([1.0, 1.0, 1.0, 1.0, 0.85, 0.6, 0.0])
+    amount = 0.0 if plain else r.choice([1.0, 1.0, 1.0, 1.0, 0.85, 0.6, 0.0])
     indices = np.zeros((n, n), np.uint8)
     pointer = ctypes.c_void_p
     dither_library().dither(small.ctypes.data_as(pointer), n, n, palette.ctypes.data_as(pointer), len(palette),
@@ -396,10 +419,10 @@ def degrade(image, r, out_of_focus=0.0, seed=None):
     return palette[indices]
 
 
-def degrade_cutout(image, mask, r):
+def degrade_cutout(image, mask, r, plain=0.8):
     """Like degrade, for a figure which is cut out and prepared by the art tool in the same way as Klaymen."""
     n = image.shape[0] // 4
-    small = degrade(image, r)
+    small = degrade(image, r, plain=plain)
     solid = cv2.resize(mask, (n, n), interpolation=cv2.INTER_AREA) > r.uniform(0.35, 0.65)
     if not solid.any():
         return small

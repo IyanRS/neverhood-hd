@@ -33,6 +33,10 @@ enum { kHdScale = 4 };
 struct HdImage {
 	int _width, _height; // Size of the original image
 	Graphics::Surface _surface;
+	bool _isVideo; // Has its own colors, independent of the palette
+	bool _isCanvas; // Belongs to a single surface, the game writes into it
+	uint _palette; // The one it was made with
+	HdImage() : _width(0), _height(0), _isVideo(false), _isCanvas(false), _palette(0) {}
 	~HdImage() { _surface.free(); }
 };
 
@@ -41,7 +45,8 @@ typedef Common::SharedPtr<HdImage> HdImagePtr;
 struct HdBinding {
 	HdImagePtr _image;
 	bool _flipX, _flipY;
-	HdBinding() : _flipX(false), _flipY(false) {}
+	bool _hideShadow;
+	HdBinding() : _flipX(false), _flipY(false), _hideShadow(false) {}
 };
 
 // Optional true color layer, drawn alongside the original 8-bit back screen
@@ -54,12 +59,16 @@ public:
 	bool isEnabled() const { return _enabled; }
 	void toggle() { _enabled = !_enabled; }
 	HdImagePtr getImage(uint32 fileHash, uint frameIndex);
-	void bind(const Graphics::Surface *surface, uint32 fileHash, uint frameIndex, bool flipX, bool flipY);
+	void bind(const Graphics::Surface *surface, uint32 fileHash, uint frameIndex, bool flipX, bool flipY, bool hideShadow = false);
+	void bindVideo(const Graphics::Surface *surface, const HdImagePtr &image);
 	void unbind(const Graphics::Surface *surface);
+	void copyRect(const Graphics::Surface &dest, const Graphics::Surface &source, int destX, int destY, const Common::Rect &sourceRect);
 	HdBinding getBinding(const Graphics::Surface *surface) const;
 	void setPalette(const byte *palette);
 	void blit(const RenderItem &renderItem, const Common::Rect &clipRect);
 	void expand(const Graphics::Surface &backScreen);
+	void drawDoubleVideo(const Graphics::Surface &surface, int destX, int destY, const Graphics::Surface &backScreen);
+	Common::Path getVideoPath(uint32 fileHash) const;
 	void updateCursor(const Graphics::Surface &cursor, uint32 fileHash, int sheetX, int sheetY, int hotspotX, int hotspotY);
 	const Graphics::Surface &getScreen() const { return _screen; }
 protected:
@@ -67,20 +76,35 @@ protected:
 		HdImagePtr _image;
 		uint32 _lastUsed;
 	};
+	struct IndexEntry {
+		Common::String _name;
+		uint _palette;
+		IndexEntry() : _palette(0) {}
+	};
+	// The colors which some of the art was made with, and how far the current ones are from them
+	struct RefPalette {
+		byte _colors[768];
+		int16 _delta[256][3];
+		bool _hasDelta, _isCurrent;
+	};
 	typedef Common::HashMap<const void *, HdBinding, HdPointerHash> BindingMap;
 	typedef Common::HashMap<Common::String, CacheEntry> CacheMap;
 	bool _enabled;
 	Common::Path _path;
 	Graphics::Surface _screen;
-	Common::HashMap<uint64, Common::String, HdKeyHash> _index;
+	Common::HashMap<uint64, IndexEntry, HdKeyHash> _index;
 	BindingMap _bindings;
 	CacheMap _cache;
 	uint32 _cacheSize, _useCounter;
-	byte _refPalette[768];
+	Common::Array<RefPalette> _refPalettes;
 	uint32 _colors[256];
-	int16 _delta[256][3];
-	bool _hasDelta;
+	const RefPalette &getRefPalette(uint index);
+	HdImagePtr createCanvas(const Graphics::Surface &surface, uint palette) const;
 	void trimCache();
+	static bool isUnchanged(const RefPalette &ref, const Graphics::Surface &surface, int x, int y);
+	bool blitShadow(const RenderItem &item, const Common::Rect &rect);
+	bool isShadow(uint32 color, const RefPalette &ref) const;
+	uint32 recolor(uint32 color, const RefPalette &ref, const Graphics::Surface &surface, int x, int y) const;
 	byte findNearestIndex(const Graphics::Surface &surface, int x, int y) const;
 };
 
