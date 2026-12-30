@@ -13,21 +13,35 @@
 #include "common/file.h"
 #include "neverhood/hdart.h"
 
+struct vpx_codec_ctx;
+
 namespace Neverhood {
 
 // HD pictures for an original video, which still sets the pace and plays the
-// sound. They're stored as an MJPEG AVI file.
+// sound. They're stored as an AVI file, in MJPEG or VP9 format.
 class HdVideo {
 public:
+	~HdVideo();
 	bool open(const Common::Path &path);
 	uint getFrameCount() const { return _frames.size(); }
 	HdImagePtr getFrame(uint frame);
 protected:
 	struct Chunk {
 		uint32 _offset, _size;
+		bool _isKey;
 	};
 	Common::File _file;
 	Common::Array<Chunk> _frames;
+
+	// VP9 only
+	vpx_codec_ctx *_codec = nullptr;
+	uint _nextFrame = 0;
+	HdImagePtr _lastImage;
+
+	bool openCodec();
+	HdImagePtr getJpegFrame(uint frame);
+	HdImagePtr getVp9Frame(uint frame);
+	static HdImagePtr createImage();
 };
 
 } // End of namespace Neverhood

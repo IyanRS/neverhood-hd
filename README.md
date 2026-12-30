@@ -33,7 +33,7 @@ window and sound backend, in `backends/graphics/null/win32-graphics.h` and `back
 
 ### Linux
 
-You need GCC, Make, and the development files of SDL2 and libjpeg-turbo. In the folder of this repository:
+You need GCC, Make, and the development files of SDL2, libjpeg-turbo, libvorbis and libvpx. In the folder of this repository:
 
 ```bash
 ./configure --disable-all-engines --enable-engine=neverhood --disable-detection-full --enable-release
@@ -43,7 +43,8 @@ make -j$(nproc)
 ### Windows
 
 You need Git Bash and a [MinGW-w64](https://www.mingw-w64.org/) GCC in the `PATH`. Clone into a short path. HD videos also
-need [libjpeg-turbo](https://libjpeg-turbo.org/) where the compiler finds it. Without it the game shows the original videos.
+need [libvpx](https://www.webmproject.org/code/), libvorbis and [libjpeg-turbo](https://libjpeg-turbo.org/) where the compiler
+finds them. Without them the game shows the original videos.
 
 ```bash
 ./neverhood-hd/build.sh
@@ -70,7 +71,7 @@ The videos are separate, and optional:
 python neverhood-hd/tools/video.py --game "path/to/The Neverhood" --upscaler "path/to/realesrgan-ncnn-vulkan"
 ```
 
-All 538 videos take 40 to 60 minutes on an RTX 3060 Ti, and about 6 GB. You can stop at any time, finished videos are
+All 538 videos take 45 to 65 minutes on an RTX 3060 Ti, and about 3 GB. You can stop at any time, finished videos are
 kept. Videos which aren't upscaled yet are shown in their original form. To upscale only some of them, add their hashes.
 
 If you made HD art with an earlier version, run `bake.py` again after an update.

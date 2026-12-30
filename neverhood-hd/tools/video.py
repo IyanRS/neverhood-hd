@@ -3,7 +3,7 @@
     python video.py --game "D:/Neverhood" --upscaler realesrgan-ncnn-vulkan.exe 04088A09 0008C000
 
 Every frame is averaged with the frames around it first, where they show the same thing. Without names, all videos are
-upscaled. Pictures of nothing but TV static are only enlarged. The results are MJPEG videos without sound, in the folder videos of the HD art. The game finds them there.
+upscaled. Pictures of nothing but TV static are only enlarged. The results are VP9 videos without sound, in the folder videos of the HD art. The game finds them there.
 """
 import argparse
 import functools
@@ -12,7 +12,9 @@ import shutil
 import struct
 import time
 from concurrent.futures import ProcessPoolExecutor
+from fractions import Fraction
 
+import av
 import cv2
 import numpy as np
 
@@ -26,6 +28,8 @@ TOLERANCE = 14      # difference in color where a pixel counts about half, of 25
 BATCH = 1500        # frames on the disk at once
 PIECE = 40          # frames of a video which are prepared together
 MARGIN = 8          # frames around a piece, to find cuts and frames to average
+COMPLETE = 30       # frames from one complete picture to the next, the others only store what changed
+DIALS = {'8284C100'}    # videos which are also turned backwards by the player, there every frame has to be complete
 
 
 def read_video(path):
@@ -125,25 +129,54 @@ def prepare(work, filtered, piece):
         cv2.imwrite(f'{work}/in/{name}_{k:04d}.png', frame, [cv2.IMWRITE_PNG_COMPRESSION, 1])
 
 
-def write_avi(path, frames, count, rate, size):
-    """Writes JPEG pictures as a video. OpenCV can do that too, but ignores the quality."""
+def encode_jpeg(pictures, quality):
+    """Returns the data of each picture, and whether it's complete. OpenCV writes such videos too, but ignores the quality."""
+    for picture in pictures:
+        yield cv2.imencode('.jpg', picture, [cv2.IMWRITE_JPEG_QUALITY, quality])[1].tobytes(), True
+
+
+def encode_vp9(pictures, quality, rate, size):
+    """Same as encode_jpeg. quality: from 0, the best, to 63"""
+    rate = Fraction(rate).limit_denominator(1000)
+    encoder = av.CodecContext.create('libvpx-vp9', 'w')
+    encoder.width, encoder.height = size
+    encoder.pix_fmt = 'yuv444p'  # Edges between colors get blurry in the usual format
+    encoder.time_base, encoder.framerate = 1 / rate, rate
+    encoder.color_range, encoder.colorspace = 2, 6  # Same as JPEG
+    encoder.gop_size = COMPLETE
+    encoder.options = {'crf': str(quality), 'b': '0', 'deadline': 'realtime', 'cpu-used': '7', 'threads': '2',
+                       'tile-columns': '2', 'row-mt': '1'}
+    for i, picture in enumerate(pictures):
+        planes = cv2.split(cv2.cvtColor(picture, cv2.COLOR_BGR2YCrCb))
+        frame = av.VideoFrame.from_ndarray(np.stack([planes[0], planes[2], planes[1]]), format='yuv444p')
+        frame.pts, frame.color_range, frame.colorspace = i, 2, 6
+        for packet in encoder.encode(frame):
+            yield bytes(packet), packet.is_keyframe
+    for packet in encoder.encode(None):
+        yield bytes(packet), packet.is_keyframe
+
+
+def write_avi(path, frames, codec, count, rate, size):
+    """Writes encoded frames as a video"""
     def chunk(tag, data):
         return tag + struct.pack('<I', len(data)) + data + b'\0' * (len(data) % 2)
 
     width, height = size
     header = struct.pack('<14I', round(1e6 / rate), 0, 0, 0x10, count, 0, 1, 0, width, height, 0, 0, 0, 0)
-    stream = b'vidsMJPG' + struct.pack('<10I4H', 0, 0, 0, 1000, round(rate * 1000), 0, count, 0, 0xFFFFFFFF, 0, 0, 0, width, height)
-    picture = struct.pack('<IiiHH4sIiiII', 40, width, height, 1, 24, b'MJPG', width * height * 3, 0, 0, 0, 0)
+    stream = b'vids' + codec + struct.pack('<10I4H', 0, 0, 0, 1000, round(rate * 1000), 0, count, 0, 0xFFFFFFFF, 0, 0, 0, width, height)
+    picture = struct.pack('<IiiHH4sIiiII', 40, width, height, 1, 24, codec, width * height * 3, 0, 0, 0, 0)
     lists = chunk(b'LIST', b'strl' + chunk(b'strh', stream) + chunk(b'strf', picture))
     head = b'AVI ' + chunk(b'LIST', b'hdrl' + chunk(b'avih', header) + lists)
     index, position = [], 4
     with open(path, 'wb') as f:
         f.write(b'RIFF\0\0\0\0' + head + b'LIST\0\0\0\0movi')
-        for frame in frames:
-            index.append(struct.pack('<4s3I', b'00dc', 0x10, position, len(frame)))
+        for frame, is_complete in frames:
+            index.append(struct.pack('<4s3I', b'00dc', 0x10 if is_complete else 0, position, len(frame)))
             data = chunk(b'00dc', frame)
             f.write(data)
             position += len(data)
+        if len(index) != count:
+            raise ValueError(f'{path} has {len(index)} frames instead of {count}')
         f.write(chunk(b'idx1', b''.join(index)))
         total = f.tell()
         f.seek(4)
@@ -152,8 +185,9 @@ def write_avi(path, frames, count, rate, size):
         f.write(struct.pack('<I', position))
 
 
-def pack(work, out, quality, video):
+def pack(work, out, quality, jpeg, video):
     name, count, rate = video
+    cv2.setNumThreads(1)
 
     def pictures():
         for k in range(count):
@@ -163,12 +197,16 @@ def pack(work, out, quality, video):
                 frame = frame.repeat(SCALE, 0).repeat(SCALE, 1)
             else:
                 frame = cv2.imread(path)
-            yield cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, quality])[1].tobytes()
+            yield frame
             os.remove(path)
             os.remove(f'{work}/in/{name}_{k:04d}.png')
 
     size = cv2.imread(f'{work}/up/{name}_0000.jpg').shape[1::-1]
-    write_avi(f'{work}/{name}.avi', pictures(), count, rate, size)
+    if jpeg or name in DIALS:
+        frames, codec = encode_jpeg(pictures(), 90), b'MJPG'
+    else:
+        frames, codec = encode_vp9(pictures(), quality, rate, size), b'VP90'
+    write_avi(f'{work}/{name}.avi', frames, codec, count, rate, size)
     shutil.move(f'{work}/{name}.avi', f'{out}/{name}.avi')
     os.remove(f'{work}/{name}.smk')
 
@@ -181,7 +219,8 @@ def main():
     parser.add_argument('--model', default='neverhood-x4')
     parser.add_argument('--work', default=os.path.join(ROOT, 'work-video'), help='folder for temporary files')
     parser.add_argument('--out', default=os.path.join(ROOT, 'hd', 'videos'), help='finished videos in this folder are kept')
-    parser.add_argument('--quality', type=int, default=90, help='of the MJPEG videos, up to 100')
+    parser.add_argument('--quality', type=int, default=12, help='of the VP9 videos, from 0, the best, to 63')
+    parser.add_argument('--jpeg', action='store_true', help='write MJPEG videos, about twice as large')
     parser.add_argument('--no-filter', action='store_true', help='upscale frame by frame, to compare')
     parser.add_argument('--threads', type=int, default=max(1, (os.cpu_count() or 2) // 2))
     parser.add_argument('names', nargs='*', help='hashes of the videos, default: all')
@@ -219,7 +258,7 @@ def main():
             t.append(time.time())
             upscale(work, args, args.model, [f'{name}_{k:04d}' for name, frames, _ in videos for k in range(frames)], 'jpg')
             t.append(time.time())
-            list(pool.map(functools.partial(pack, work, out, args.quality), videos))
+            list(pool.map(functools.partial(pack, work, out, args.quality, args.jpeg), videos))
             t.append(time.time())
             for i, part in enumerate(spent):
                 spent[part] += t[i + 1] - t[i]
