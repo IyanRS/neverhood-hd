@@ -60,7 +60,7 @@ pip install -r neverhood-hd/tools/requirements.txt
 python neverhood-hd/tools/bake.py --everything --game "path/to/The Neverhood" --upscaler "path/to/realesrgan-ncnn-vulkan"
 ```
 
-`--game` is the folder with the `.blb` files. This creates about 7,400 images and takes about 13 minutes on an RTX 3060 Ti. The
+`--game` is the folder with the `.blb` files. This creates about 7,400 images and takes about 15 minutes on an RTX 3060 Ti. The
 finished art needs 3 GB, and the folder `neverhood-hd/work` another 4 GB. You can delete that one afterwards, it only makes
 later runs faster. Without `--everything`, only the first room and Klaymen's main animations are created.
 

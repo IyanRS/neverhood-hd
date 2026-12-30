@@ -74,6 +74,48 @@ DARK = 55  # The brightness of the shadows on him, 0 to 255
 FRINGE_COLORS = [28, 29, 30, 32, 33, 34, 35, 36, 38, 39, 40]
 CUT_OFF = (0xAC20C012, 0x2426932E, 0x9820C913)  # Klaymen looks around a wall in these, which cuts off their left side
 SPARKS = (0x828C0411,)  # The burning fuse of the TNT dummy
+# The colors of the sparks: how bright the light is they stand for, how hot, and its color (BGR)
+SPARK_COLORS = [
+    ((6, 9, 10, 11, 12), 0.3, 0, (0, 0, 0)),  # Tan, the palette has nothing closer to faint light
+    ((87,), 0.62, 0, (70, 235, 255)),  # Olive
+    ((109,), 1, 0, (0, 151, 255)),  # Orange
+    ((110,), 1, 0.45, (83, 255, 255)),  # Yellow
+    ((13, 14, 15, 63, 255), 1, 1, (240, 250, 255)),  # White
+]
+SPARK_MIDDLE = (225, 250, 255)
+SPARK_EDGE = 3  # How far the light of the sparks reaches over the edge, in pixels of the finished picture
+FADING = (0x6238B191,)  # Falling keys, which fade out by losing pixels
+DOTTED = (0xD088AC30,)  # The curtain of the room with the TNT, its highlight ends in single dots
+FONTS = (0x2328121A, 0x201C2474, 0x728523ED, 0x94188D4D)  # The letters in the menus for saved games
+# The background of these menus, and what's drawn on it: the letters, the list and the text field. They have the colors of the background.
+SAVE_MENUS = {
+    0x30084E25: (0x2328121A, 0x1115A223, 0x3510A868),
+    0x98620234: (0x201C2474, 0x04040409, 0x10924C03),
+    0x4080E01C: (0x728523ED, 0xA5584211, 0x250A3060),
+    0x043692C4: (0x94188D4D,),
+}
+# The upscaler takes some of the dots of the original for fine curls and cracks in the clay. These are the worst places: (x, y)
+# by room. They were found by eye, every rule for it also softened real marks. A retrained model needs new ones.
+CURLS = {
+    0x000C6444: [(144, 118), (499, 80)], 0x00704006: [(73, 357), (223, 308), (250, 339)], 0x01303227: [(485, 471)],
+    0x01600204: [(239, 153)], 0x03600606: [(639, 143)], 0x046CF08E: [(0, 136)],
+    0x08021E04: [(382, 160), (523, 10), (35, 92), (2, 74)], 0x08100210: [(242, 103), (245, 135)], 0x0A806204: [(331, 479)],
+    0x10003436: [(302, 207)], 0x12000036: [(85, 117)], 0x12002076: [(568, 96)], 0x120020B6: [(562, 349)],
+    0x12002135: [(216, 57), (6, 221)], 0x12002235: [(590, 287), (523, 313)], 0x12002436: [(0, 423)],
+    0x12003036: [(441, 93), (159, 46), (129, 5), (246, 105)], 0x12006036: [(544, 168)], 0x1200A035: [(599, 363)],
+    0x12012035: [(255, 370)], 0x18800B0C: [(513, 331), (244, 305)], 0x18808900: [(466, 154)],
+    0x1880890C: [(566, 352), (580, 329)], 0x18808A0C: [(568, 96)], 0x18808F00: [(528, 141)], 0x18808F18: [(380, 466)],
+    0x1880AB0C: [(631, 222)], 0x1880CB0C: [(444, 59)], 0x25848E24: [(341, 399), (499, 367), (484, 336)],
+    0x2D438A00: [(265, 66)], 0x36204507: [(0, 134)], 0x81523218: [(309, 301)], 0x81C60635: [(225, 41)],
+    0x9408121E: [(312, 468)], 0xE0102A45: [(129, 136)],
+}
+CURLS_SIZE = (26, 20)  # How far they reach from there
+RIPPLES = 0x8420221D  # The dots became ripples in the sky of this picture,
+RIPPLES_AREA = (240, 240)  # up to here
+STRIPES = 0x12002436  # and stripes in the dark part of this one,
+STRIPE_COLORS = [(19, 15, 8), (0, 9, 0)]  # which only has these colors
+SHUFFLES = 8
+LETTER_SIZE = (11, 17)
 SHADOW_PLACEHOLDER = (0, 255, 0)  # In many files the shadow is pure green, the game replaces it with the color of the room
 FAR_AWAY = 450  # Klaymen has fewer pixels than this where he walks in the distance
 SHADOW_BROWN = 1  # How much of the green is taken out of the shadows on him, 0 to 1
@@ -276,7 +318,8 @@ def clean_outline(image, pixels, solid):
     small = np.maximum(small, cv2.dilate(small, np.ones((3, 3), np.uint8)) * np.clip((85 - brightness(image)) / 20, 0, 1)) * fringe
     result += (image - result) * small[..., None]
     # Take the remaining green out of the shading next to the outline
-    strength = np.clip((4.5 - depth) / 2.5, 0, 1) * (solid & ~find_cover(pixels))
+    bright = (pixels > SHADOW) & (brightness(image) > 150)  # Such as a thin flame, the fringe is dark
+    strength = np.clip((4.5 - depth) / 2.5, 0, 1) * (solid & ~find_cover(pixels) & ~bright)
     strength = np.maximum(np.maximum(strength * ~shadows, SHADOW_BROWN * shadows), small)
     limit = np.minimum(result[..., 1], 0.54 * result[..., 2] + 0.5 * result[..., 0])
     result[..., 1] += (limit - result[..., 1]) * strength
@@ -444,7 +487,9 @@ def continue_left(pixels):
 def prepare(work, item):
     """Writes the upscaler's inputs and returns their names, which depend on the content. The second one is what stands still."""
     kind, colors = item['kind'], item['colors']
-    if item['context'] is not None:
+    if kind == 'font':
+        images = []  # Drawn without the upscaler
+    elif item['context'] is not None:
         images = [item['context']]
     elif kind in ('room', 'text'):
         images = [add_border(colors[item['pixels']][..., ::-1])]
@@ -762,14 +807,86 @@ def fade_light(image, pixels, colors):
     return (lines + soft) / 2, fade
 
 
-def draw_sparks(pixels, colors):
-    """Sparks are single pixels, which the upscaler joins into a lump of clay. Makes each a soft dot. Returns the picture and its mask."""
-    solid = np.pad(pixels > 0, PAD).astype(np.float32)
-    picture = np.pad(colors[pixels][..., ::-1], ((PAD, PAD), (PAD, PAD), (0, 0))).astype(np.float32) * solid[..., None]
-    solid, picture = (cv2.GaussianBlur(a.repeat(SCALE, 0).repeat(SCALE, 1), (0, 0), 0.42 * SCALE) for a in (solid, picture))
+def draw_sparks(pixels):
+    """Sparks are light in a few pixels, which the upscaler joins into a lump of clay. Draws them as light: the dull colors are
+    half see-through, the colors run into each other, and the middle is the brightest. Returns the picture and its mask."""
+    def spread(values, blur):
+        return cv2.GaussianBlur(values.astype(np.float32).repeat(SCALE, 0).repeat(SCALE, 1), (0, 0), blur * SCALE)
+
+    def fade(values):
+        values = np.clip(values, 0, 1)
+        return values * values * (3 - 2 * values)
+
+    pixels = np.pad(pixels, PAD)
+    light, heat, color = np.zeros(pixels.shape, np.float32), np.zeros(pixels.shape, np.float32), np.zeros((*pixels.shape, 3), np.float32)
+    for numbers, *values in SPARK_COLORS:
+        found = np.isin(pixels, numbers)
+        light[found], heat[found], color[found] = values
+    # The faintest ones have the color of the light next to them
+    nearest = distance_transform_edt(light < 0.5, return_indices=True)[1]
+    weight = light ** 1.5
+    image = spread(color[nearest[0], nearest[1]] * weight[..., None], 0.6) / np.maximum(spread(weight, 0.6), 1e-3)[..., None]
+    middle = 0.85 * fade((spread(heat, 0.9) - 0.38) / 0.35)[..., None]
+    image = image * (1 - middle) + np.float32(SPARK_MIDDLE) * middle
+    # Large areas get a smooth outline, single sparks stay round
+    alpha = np.maximum(fade((spread(light, 0.6) - 0.24) / 0.48), fade(1.35 * spread(light, 0.45)))
+    # Light reaches further than the pixels. So everything moves in a little, or the picture's edge would cut it off
+    border = SCALE * PAD - SPARK_EDGE
+    size = (SCALE * (pixels.shape[1] - 2 * PAD), SCALE * (pixels.shape[0] - 2 * PAD))
+    image, alpha = (cv2.resize(a[border:-border, border:-border], size) for a in (image, alpha))
+    return image, alpha
+
+
+def blend_dots(image, alpha, pixels, colors):
+    """The upscaler joins single dots into lumps. Makes the picture more see-through where there are fewer dots.
+    Returns the new picture and its mask."""
+    def spread(values, blur):
+        return cv2.GaussianBlur(values.astype(np.float32).repeat(SCALE, 0).repeat(SCALE, 1), (0, 0), blur * SCALE)[border:-border, border:-border]
+
+    def fade(values):
+        values = np.clip(values, 0, 1)
+        return values * values * (3 - 2 * values)
+
     border = SCALE * PAD
-    image = picture / np.maximum(solid, 0.02)[..., None]
-    return image[border:-border, border:-border], np.clip(1.25 * solid, 0, 1)[border:-border, border:-border]
+    pixels = np.pad(pixels, PAD)
+    solid = (pixels > 0).astype(np.float32)
+    # Dots start and end all the time in both directions, an outline only does it once
+    changes = [np.zeros_like(solid), np.zeros_like(solid)]
+    changes[0][1:] = np.abs(solid[1:] - solid[:-1])
+    changes[1][:, 1:] = np.abs(solid[:, 1:] - solid[:, :-1])
+    dots = np.minimum(*(cv2.blur(change, (7, 7)) for change in changes)) > 0.17
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(dots.astype(np.uint8))
+    large = [i for i in range(1, count) if stats[i, cv2.CC_STAT_AREA] > 120]
+    if not large:
+        return image, alpha
+    area = fade(1.3 * spread(cv2.dilate(np.isin(labels, large).astype(np.uint8), np.ones((9, 3))), 1.2))
+    share = spread(solid, 1.6)
+    color = spread(colors[pixels][..., ::-1] * solid[..., None], 1.6) / np.maximum(share, 0.01)[..., None]
+    normal, soft = alpha * (1 - area), fade((share - 0.06) / 0.88) * area
+    return (image * normal[..., None] + color * soft[..., None]) / np.maximum(normal + soft, 0.01)[..., None], normal + soft
+
+
+def draw_font(pixels, colors):
+    """The letters are only a few pixels wide, which the upscaler turns into uneven clay. Draws each with smooth lines in one color."""
+    width, height = LETTER_SIZE
+    image = np.zeros((pixels.shape[0] * SCALE, pixels.shape[1] * SCALE, 3), np.float32)
+    border = 2 * SCALE
+    for y, x in itertools.product(range(0, pixels.shape[0], height), range(0, pixels.shape[1], width)):
+        letter = colors[pixels[y:y + height, x:x + width]][..., ::-1].astype(np.float32)
+        light = letter.max(axis=2)
+        inside = light * np.pad(np.ones((light.shape[0], light.shape[1] - 2)), ((0, 0), (1, 1)))  # The next letter may reach into it
+        if inside.max() < 24:
+            continue
+        color = letter[np.unravel_index(inside.argmax(), light.shape)]
+        light = np.pad(np.minimum(light / inside.max(), 1), 2)
+        # A hole can be a single pixel, which isn't completely dark
+        around = np.minimum.reduce([np.roll(light, step, axis) for step in (-1, 1) for axis in (0, 1)])
+        light -= 1.5 * np.maximum(around - light, 0)
+        light = 2 * light - cv2.GaussianBlur(light, (0, 0), 0.9)
+        light = cv2.GaussianBlur(cv2.resize(light, None, fx=SCALE, fy=SCALE, interpolation=cv2.INTER_CUBIC), (0, 0), 1.8)
+        light = np.clip((light - 0.28) / 0.4, 0, 1)[border:-border, border:-border, None]
+        image[y * SCALE:(y + height) * SCALE, x * SCALE:(x + width) * SCALE] = light * light * (3 - 2 * light) * color
+    return image
 
 
 def draw_sign(image, pixels, colors):
@@ -836,14 +953,22 @@ def pack(work, out, item):
     pixels, kind = item['still'][0] if item['still'] else item['pixels'], item['kind']
     colors = item['colors']
     border = SCALE * PAD
-    image = cv2.imread(f"{work}/up/{item['inputs'][0]}.png")[border:-border, border:-border].astype(np.float32)
+    if item['inputs']:
+        image = cv2.imread(f"{work}/up/{item['inputs'][0]}.png")[border:-border, border:-border].astype(np.float32)
     height, width = pixels.shape
-    if kind in ('room', 'text'):
+    if kind == 'font':
+        image = draw_font(pixels, colors)
+        alpha = np.ones(image.shape[:2], np.float32)
+    elif kind in ('room', 'text'):
         alpha = np.ones(image.shape[:2], np.float32)
         if kind == 'text':
             smooth = cv2.resize(colors[pixels][..., ::-1], None, fx=SCALE, fy=SCALE, interpolation=cv2.INTER_CUBIC)
             image[TEXT_TOP * SCALE:] = smooth[TEXT_TOP * SCALE:]
-    elif kind in ('piece', 'object', 'shadowed'):
+        if item['room']:
+            calm = cv2.imread(calm_path(work, item))[border:-border, border:-border].astype(np.float32)
+            weight = find_curls(image, calm, colors[pixels][..., ::-1], item['room'])[..., None]
+            image = image * (1 - weight) + calm * weight
+    elif kind in ('piece', 'object', 'shadowed', 'dotted'):
         # Pieces may be cut off by their bounding box, don't fade them out there
         solid = (without_shadow(pixels) if kind == 'shadowed' else pixels) > 0
         small = small_parts(solid)
@@ -857,10 +982,12 @@ def pack(work, out, item):
             image = np.where(inside[..., None], image, smooth * (1 - small[..., None]) + image * small[..., None])
         if kind == 'shadowed':
             image, alpha = add_shadow(image, alpha, pixels, colors)
+        elif kind == 'dotted':
+            image, alpha = blend_dots(image, alpha, pixels, colors)
     elif kind == 'glow':
         image, alpha = fade_light(image, pixels, colors)
     elif kind == 'sparks':
-        image, alpha = draw_sparks(pixels, colors)
+        image, alpha = draw_sparks(pixels)
     elif kind == 'sign':
         image, alpha = draw_sign(image, pixels, colors)
     elif kind == 'cursor':
@@ -890,6 +1017,79 @@ def pack(work, out, item):
     bgra[bgra[..., 3] == 0] = 0
     folder = f'{work}/klaymen' if kind == 'klaymen' else out
     write_art(f"{folder}/{item['name']}.hdz", bgra)
+
+
+def lines_of(image):
+    light = brightness(image)
+    return light - cv2.GaussianBlur(light, (0, 0), 5)
+
+
+def shuffle(image, seed):
+    """Lets half of the pixels swap places with a neighbor. That keeps the colors, but the dots are different ones."""
+    across, start = seed & 1, seed >> 1 & 1
+    image = image.transpose(1, 0, 2) if across else image
+    end = start + (image.shape[1] - start) // 2 * 2
+    left, right = image[:, start:end:2], image[:, start + 1:end:2]
+    swap = np.random.RandomState(seed).rand(*left.shape[:2], 1) < 0.5
+    result = image.copy()
+    result[:, start:end:2], result[:, start + 1:end:2] = np.where(swap, right, left), np.where(swap, left, right)
+    return np.ascontiguousarray(result.transpose(1, 0, 2) if across else result)
+
+
+def shuffled(image, room):
+    """Several versions of a room with other dots. What the upscaler makes out of the dots is different in each of them, what's
+    really there is the same."""
+    result = []
+    for seed in range(SHUFFLES):
+        version = shuffle(image, seed)
+        if room in (RIPPLES, STRIPES):  # Regular patterns need more of it
+            version = shuffle(shuffle(version, seed + 1), seed + SHUFFLES + 2)
+        result.append(version)
+    return result
+
+
+def find_curls(image, calm, original, room):
+    """Where a room gets replaced with the average of the shuffled versions, 0 to 1. Creases and outlines are kept."""
+    height, width = image.shape[:2]
+    y, x = np.mgrid[0:height, 0:width].astype(np.float32) / SCALE
+    area = np.zeros((height, width), np.float32)
+    for left, top in CURLS.get(room, ()):
+        area = np.maximum(area, np.clip((1 - np.hypot((x - left) / CURLS_SIZE[0], (y - top) / CURLS_SIZE[1])) * 4, 0, 1))
+    light = cv2.resize(cv2.GaussianBlur(brightness(original), (0, 0), 5), (width, height))
+    own, real = lines_of(image), lines_of(calm)
+    change = cv2.GaussianBlur(np.clip(np.abs(own - real) - 1.2, 0, None), (0, 0), 5) / (light + 25) * 100
+    change = cv2.GaussianBlur(cv2.dilate(np.clip((change - 0.9) / 1.1, 0, 1), ellipse(9)), (0, 0), 4)
+    keep = np.clip(cv2.GaussianBlur(np.abs(real), (0, 0), 2.5) / (0.05 * light + 2) - 1, 0, 1)
+    weight = area * change * (1 - keep)
+    weight[weight < 0.02] = 0
+    if room == RIPPLES:
+        weight = np.maximum(weight, find_ripples(image, original))
+    elif room == STRIPES:
+        weight = np.maximum(weight, find_stripes(original))
+    return weight
+
+
+def find_ripples(image, original):
+    """They change a lot from row to row, but hardly from column to column. Stars are kept."""
+    fine = lines_of(image)
+    down, across = (cv2.GaussianBlur(np.abs(np.roll(fine, 3, axis) - np.roll(fine, -3, axis)), (0, 0), 7) for axis in (0, 1))
+    ripples = np.clip((down - 0.45) / 0.35, 0, 1) * np.clip((down / (across + 0.15) - 1.7) / 0.6, 0, 1)
+    ripples[RIPPLES_AREA[1] * SCALE:] = 0
+    ripples[:, RIPPLES_AREA[0] * SCALE:] = 0
+    ripples = cv2.GaussianBlur(cv2.dilate(ripples, np.ones((21, 21))), (0, 0), 7)
+    light = brightness(original)
+    around = cv2.medianBlur(light.round().astype(np.uint8), 5).astype(np.float32)
+    stars = cv2.dilate(((light - around > 22) & (light - around > 0.6 * around)).astype(np.float32), np.ones((3, 3)))
+    stars = cv2.resize(stars, None, fx=SCALE, fy=SCALE) > 0.3
+    return ripples * (1 - cv2.GaussianBlur(stars.astype(np.float32), (0, 0), 2.5))
+
+
+def find_stripes(original):
+    dark = np.any([(original[..., ::-1] == color).all(axis=2) for color in STRIPE_COLORS], axis=0)
+    dark = (cv2.blur(dark.astype(np.float32), (7, 7)) > 0.97).astype(np.uint8)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(dark)
+    dark = (stats[:, cv2.CC_STAT_AREA] > 300)[labels] & (labels > 0)
+    return cv2.GaussianBlur(cv2.resize(dark.astype(np.float32), None, fx=SCALE, fy=SCALE), (0, 0), 4)
 
 
 def write_art(path, bgra):
@@ -1198,6 +1398,63 @@ def finish_animation(work, out, colors, standing, animation):
     return names
 
 
+def fade_out(out, frames, names):
+    """Things which fade out by losing pixels become loose sticks. Draws them complete like in the earlier frames instead,
+    as see-through as the share of the pixels which are left. Returns the new names of the pictures."""
+    def parts(pixels):
+        count, labels = cv2.connectedComponents(cv2.dilate((pixels > 0).astype(np.uint8), np.ones((9, 9), np.uint8)))
+        for i in range(1, count):
+            part = np.where(labels == i, pixels, 0)
+            x, y, width, height = cv2.boundingRect((part > 0).astype(np.uint8))
+            yield x, y, part[y:y + height, x:x + width]
+
+    def find(part, whole):
+        """Returns where in the whole thing this could be what's left of it"""
+        rows, columns = np.nonzero(part)
+        for y in range(whole.shape[0] - part.shape[0] + 1):
+            for x in range(whole.shape[1] - part.shape[1] + 1):
+                if (whole[rows + y, columns + x] == part[rows, columns]).all():
+                    return x, y
+
+    margin = 3  # The outline can be further outside than the pixels
+    complete, result = [], []
+    for pixels, name in zip(frames, names):
+        found = []
+        for x, y, part in parts(pixels):
+            count = np.count_nonzero(part)
+            for whole, whole_count, art in complete:
+                place = find(part, whole) if whole_count > count else None
+                if place:
+                    found.append((x - place[0], y - place[1], art, count / whole_count))
+                    break
+            else:
+                art = np.pad(read_art(f'{out}/{name}.hdz'), ((margin * SCALE,) * 2, (margin * SCALE,) * 2, (0, 0)))
+                art = art[y * SCALE:(y + part.shape[0] + 2 * margin) * SCALE, x * SCALE:(x + part.shape[1] + 2 * margin) * SCALE]
+                complete.append((part, count, art))
+                found.append((x, y, art, 1))
+        if any(share < 1 for *_, share in found):
+            height, width = pixels.shape
+            border = SCALE * (margin + 40)
+            picture = np.zeros((height * SCALE + 2 * border, width * SCALE + 2 * border, 4), np.float32)
+            for x, y, art, share in found:
+                top, left = border + (y - margin) * SCALE, border + (x - margin) * SCALE
+                place = picture[top:top + art.shape[0], left:left + art.shape[1]]
+                art = art * np.float32([1, 1, 1, share])
+                np.copyto(place, art, where=art[..., 3:] > place[..., 3:])
+            # They can be larger than the picture now, which would cut them off
+            edge = np.ones(picture.shape[:2], np.float32)
+            for turned, mask in ((picture, edge), (picture[::-1], edge[::-1]), (picture.swapaxes(0, 1), edge.T), (picture.swapaxes(0, 1)[::-1], edge.T[::-1])):
+                if turned[:border, :, 3].any():
+                    mask[border:border + 2 * SCALE] *= (np.arange(2 * SCALE, dtype=np.float32)[:, None] + 0.5) / (2 * SCALE)
+            picture[..., 3] *= edge
+            picture = picture[border:-border, border:-border].round().astype(np.uint8)
+            picture[picture[..., 3] == 0] = 0
+            name = hashlib.md5(picture.tobytes() + repr(picture.shape).encode()).hexdigest()[:16]
+            write_art(f'{out}/{name}.hdz', picture)
+        result.append(name)
+    return result
+
+
 def room_pieces(game, colors):
     """Yields (hash, frame, pixels, context). The context is the piece in its place in the room, with a border."""
     behind = blb.bitmap(game.load(ROOM)[1])[0]
@@ -1288,6 +1545,30 @@ def upscale(work, args, model, keys, kind='png'):
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def shuffled_names(item):
+    return [f"{item['inputs'][0]}-{seed}" for seed in range(SHUFFLES)]
+
+
+def write_shuffled(work, item):
+    image = cv2.imread(f"{work}/in/{item['inputs'][0]}.png")
+    for name, version in zip(shuffled_names(item), shuffled(image, item['room'])):
+        cv2.imwrite(f'{work}/in/{name}.png', version, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+
+
+def average_shuffled(work, item):
+    """Only the average is kept, the versions are large"""
+    names = shuffled_names(item)
+    average = sum(cv2.imread(f'{work}/up/{name}.png').astype(np.float32) for name in names) / SHUFFLES
+    cv2.imwrite(calm_path(work, item), average.round().astype(np.uint8), [cv2.IMWRITE_PNG_COMPRESSION, 1])
+    for name in names:
+        os.remove(f'{work}/in/{name}.png')
+        os.remove(f'{work}/up/{name}.png')
+
+
+def calm_path(work, item):
+    return f"{work}/up/{item['inputs'][0]}-calm.png"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--game', required=True, help='folder with the .blb files')
@@ -1321,7 +1602,7 @@ def main():
         number = palettes.index(own.tobytes())
         index.append(f'{file_hash:08X} {frame} {name}' + (f' {number}' if number else ''))
 
-    def add(file_hash, frame, pixels, kind, context=None, still=(), own=colors):
+    def add(file_hash, frame, pixels, kind, context=None, still=(), own=colors, room=None):
         content = pixels.tobytes() + repr((pixels.shape, kind)).encode()
         if context is not None:
             content += context.tobytes()
@@ -1332,7 +1613,7 @@ def main():
             content += own.tobytes()
         name = hashlib.md5(content).hexdigest()[:16]
         model = characters if kind == 'klaymen' else args.model
-        items.setdefault(name, dict(name=name, pixels=pixels, colors=own, kind=kind, context=context, still=still, cut=cut, upscaler=model, model=contents[model]))
+        items.setdefault(name, dict(name=name, pixels=pixels, colors=own, kind=kind, context=context, still=still, cut=cut, room=room, upscaler=model, model=contents[model]))
         if kind != 'klaymen':
             add_line(file_hash, frame, name, own)
         return name
@@ -1362,6 +1643,12 @@ def main():
                 names = [h for h in names if h not in done]
                 if not names:
                     continue
+                menus = {name: menu for menu, parts in SAVE_MENUS.items() for name in parts if name in names}
+                if menus:  # Two of the menus share some of these
+                    for name in names:
+                        menu = blb.bitmap(game.load(menus[name])[1])[1] if name in menus else own
+                        add(name, frame, pixels, 'font' if name in FONTS else kind, own=menu)
+                    continue
                 context = None
                 if set(names) & cursors():
                     kind = 'cursor'
@@ -1369,6 +1656,8 @@ def main():
                     kind = 'sign'
                 elif set(names) & set(SPARKS):
                     kind = 'sparks'
+                elif set(names) & set(DOTTED):
+                    kind = 'dotted'
                 elif names[0] in LETTERS:
                     kind, (page, *part) = 'letters', LETTERS[names[0]]
                     context = place_letters(blb.bitmap(game.load(page)[1])[0], pixels, own, *part)
@@ -1382,7 +1671,8 @@ def main():
                 elif kind == 'shadowed' and tuple(own[SHADOW]) == SHADOW_PLACEHOLDER:
                     own = own.copy()
                     own[SHADOW] = colors[SHADOW]
-                name = add(names[0], frame, pixels, kind, context, own=own)
+                curls = next((h for h in names if h in CURLS or h == RIPPLES), None) if kind == 'room' else None
+                name = add(names[0], frame, pixels, kind, context, own=own, room=curls)
                 if kind == 'klaymen':
                     animations.setdefault(names[0], []).append((pixels, *position, name, 1))
                     own_colors[names[0]] = own
@@ -1397,6 +1687,12 @@ def main():
             item['inputs'] = names
         for model in contents:
             upscale(work, args, model, sorted({name for item in images if item['upscaler'] == model for name in item['inputs']}))
+        todo = [item for item in images if item['room'] and not os.path.exists(calm_path(work, item))]
+        for i in range(0, len(todo), 6):  # A few at a time, they need a lot of space
+            part = todo[i:i + 6]
+            list(pool.map(functools.partial(write_shuffled, work), part))
+            upscale(work, args, args.model, [name for item in part for name in shuffled_names(item)])
+            list(pool.map(functools.partial(average_shuffled, work), part))
         list(pool.map(functools.partial(pack, work, out), images, chunksize=8))
         # The longest ones first, so that none of them is left over at the end
         order = sorted((h for h in animations if animations[h]), key=lambda h: -len(animations[h]))
@@ -1404,6 +1700,8 @@ def main():
         groups = [[] if h in own_colors else standing for h in order]
         finish = functools.partial(finish_animation, work, out)
         for file_hash, own, names in zip(order, used, pool.map(finish, used, groups, [animations[h] for h in order])):
+            if file_hash in FADING:
+                names = fade_out(out, [frame[0] for frame in animations[file_hash]], names)
             for frame, name in enumerate(names):
                 add_line(file_hash, frame, name, own)
     keep = {line.split()[2] for line in index}
