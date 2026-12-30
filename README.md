@@ -128,6 +128,9 @@ The folder is remembered, so you only need it the first time.
 - Very small or far away figures stay blurry, the original only has a few pixels there
 - Only the English version has been tested. The HD art has to be made from the same version that is played
 
+Found something else? Please [open an issue](https://github.com/IyanRS/neverhood-hd/issues) and say where in the game it happens and
+whether it also happens with the original art (F8). A screenshot helps, but please don't attach any game files.
+
 ## Support my work
 
 This project is free and always will be. If you'd like to help me keep working on projects like this one, you can
