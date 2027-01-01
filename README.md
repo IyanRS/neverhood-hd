@@ -19,8 +19,8 @@ true color picture is drawn from the same render queue:
 
 - Each sprite is looked up by its resource hash and frame number. Anything without HD art falls back to the original.
 - Fades and palette changes are applied as the difference between the current palette and the one the art was made with.
-- Videos keep playing in the background in their original form, for the pace and the sound. The HD pictures come from an
-  MJPEG file with the same frames, and are drawn on top.
+- Videos keep playing in the background in their original form, for the pace and the sound. The HD pictures come from a
+  VP9 file with the same frames, and are drawn on top.
 - When the game writes text on a page, HD letters are copied onto the HD page in the same places.
 - The game logic is unchanged.
 
@@ -33,7 +33,8 @@ window and sound backend, in `backends/graphics/null/win32-graphics.h` and `back
 
 ### Linux
 
-You need GCC, Make, and the development files of SDL2, libjpeg-turbo, libvorbis and libvpx. In the folder of this repository:
+You need GCC, Make, and the development files of SDL2, libpng, libjpeg-turbo, libvorbis and libvpx. In the folder of this
+repository:
 
 ```bash
 ./configure --disable-all-engines --enable-engine=neverhood --disable-detection-full --enable-release
@@ -42,9 +43,10 @@ make -j$(nproc)
 
 ### Windows
 
-You need Git Bash and a [MinGW-w64](https://www.mingw-w64.org/) GCC in the `PATH`. Clone into a short path. HD videos also
-need [libvpx](https://www.webmproject.org/code/), libvorbis and [libjpeg-turbo](https://libjpeg-turbo.org/) where the compiler
-finds them. Without them the game shows the original videos.
+You need Git Bash and a [MinGW-w64](https://www.mingw-w64.org/) GCC in the `PATH`. Clone into a short path. The HD art
+needs zlib, [libpng](http://www.libpng.org/pub/png/libpng.html) and [libjpeg-turbo](https://libjpeg-turbo.org/) where the
+compiler finds them, and the HD videos also [libvpx](https://www.webmproject.org/code/) and libvorbis. Without them the game
+shows the original art or videos.
 
 ```bash
 ./neverhood-hd/build.sh
@@ -62,8 +64,9 @@ python neverhood-hd/tools/bake.py --everything --game "path/to/The Neverhood" --
 ```
 
 `--game` is the folder with the `.blb` files. This creates about 7,400 images and takes about 15 minutes on an RTX 3060 Ti. The
-finished art needs 3 GB, and the folder `neverhood-hd/work` another 4 GB. You can delete that one afterwards, it only makes
-later runs faster. Without `--everything`, only the first room and Klaymen's main animations are created.
+finished art needs 1.1 GB (JPEG for the rooms, PNG for everything else), and the folder `neverhood-hd/work` another 4 GB. You
+can delete that one afterwards, it only makes later runs faster. Without `--everything`, only the first room and Klaymen's main
+animations are created.
 
 The videos are separate, and optional:
 

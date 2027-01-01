@@ -60,7 +60,7 @@ public:
 	void toggle() { _enabled = !_enabled; }
 	HdImagePtr getImage(uint32 fileHash, uint frameIndex);
 	void bind(const Graphics::Surface *surface, uint32 fileHash, uint frameIndex, bool flipX, bool flipY, bool hideShadow = false);
-	void bindVideo(const Graphics::Surface *surface, const HdImagePtr &image);
+	void bindVideo(const Graphics::Surface *surface, const HdImagePtr &image, bool isDoubled);
 	void unbind(const Graphics::Surface *surface);
 	void copyRect(const Graphics::Surface &dest, const Graphics::Surface &source, int destX, int destY, const Common::Rect &sourceRect);
 	HdBinding getBinding(const Graphics::Surface *surface) const;

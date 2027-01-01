@@ -11,7 +11,6 @@ room its pictures belong to is found automatically there, so expect mistakes.
 import argparse
 import functools
 import glob
-import gzip
 import hashlib
 import itertools
 import os
@@ -33,6 +32,7 @@ import tracking
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENGINE = os.path.join(os.path.dirname(ROOT), 'engines', 'neverhood')
 SCALE, PAD = 4, 8
+JPEG_SIZE = 100000  # Pictures without transparency are stored as JPEG from this many original pixels on
 
 ROOM = 0x4086520E
 CURSOR = 0x6520A400
@@ -1016,7 +1016,7 @@ def pack(work, out, item):
     bgra = np.dstack([image, alpha * 255]).clip(0, 255).round().astype(np.uint8)
     bgra[bgra[..., 3] == 0] = 0
     folder = f'{work}/klaymen' if kind == 'klaymen' else out
-    write_art(f"{folder}/{item['name']}.hdz", bgra)
+    write_art(f"{folder}/{item['name']}", bgra)
 
 
 def lines_of(image):
@@ -1093,17 +1093,32 @@ def find_stripes(original):
 
 
 def write_art(path, bgra):
+    """Writes a picture and adds the ending of its format to the path.
+
+    JPEG makes rooms five times smaller than PNG, without a visible difference. Everything else is stored exactly: JPEG has no
+    transparency, and small pictures without it are often frames of an animation, which could flicker."""
     height, width = bgra.shape[:2]
-    data = b'NHD1' + struct.pack('<HH', width // SCALE, height // SCALE) + bgra.tobytes()
-    with open(path, 'wb') as f:
-        f.write(gzip.compress(data, 1, mtime=0))
+    if width * height >= JPEG_SIZE * SCALE ** 2 and (bgra[..., 3] == 255).all():
+        ending, options = '.jpg', [cv2.IMWRITE_JPEG_QUALITY, 95, cv2.IMWRITE_JPEG_SAMPLING_FACTOR, cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444]
+        bgra = bgra[..., :3]
+    else:
+        # Almost as small as with the slower settings
+        ending, options = '.png', [cv2.IMWRITE_PNG_COMPRESSION, 1, cv2.IMWRITE_PNG_STRATEGY, cv2.IMWRITE_PNG_STRATEGY_RLE]
+    data = cv2.imencode(ending, bgra, options)[1]
+    # Never leaves half a picture behind when it's stopped
+    with open(path + '.part', 'wb') as f:
+        f.write(data)
+    os.replace(path + '.part', path + ending)
+    other = path + ('.jpg' if ending == '.png' else '.png')
+    if os.path.exists(other):
+        os.remove(other)
 
 
 def read_art(path):
-    with gzip.open(path) as f:
-        data = f.read()
-    width, height = struct.unpack_from('<HH', data, 4)
-    return np.frombuffer(data, np.uint8, offset=8).reshape(height * SCALE, width * SCALE, 4)
+    """path: without the ending"""
+    path += '.png' if os.path.exists(path + '.png') else '.jpg'
+    picture = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_UNCHANGED)
+    return picture if picture.shape[2] == 4 else cv2.cvtColor(picture, cv2.COLOR_BGR2BGRA)
 
 
 class Steady:
@@ -1372,7 +1387,7 @@ def finish_animation(work, out, colors, standing, animation):
 
     standing: the animations in which he stands still. Most others start or end like one of them, so that nothing jumps."""
     cv2.setNumThreads(1)
-    read = functools.lru_cache(maxsize=2 * REACH + 20)(lambda name: read_art(f'{work}/klaymen/{name}.hdz'))
+    read = functools.lru_cache(maxsize=2 * REACH + 20)(lambda name: read_art(f'{work}/klaymen/{name}'))
 
     def similar_standing(frame):
         best, found = 0.3, []
@@ -1394,7 +1409,7 @@ def finish_animation(work, out, colors, standing, animation):
     names = []
     for picture in pictures:
         names.append(hashlib.md5(picture.tobytes() + repr(picture.shape).encode()).hexdigest()[:16])
-        write_art(f'{out}/{names[-1]}.hdz', picture)
+        write_art(f'{out}/{names[-1]}', picture)
     return names
 
 
@@ -1428,7 +1443,7 @@ def fade_out(out, frames, names):
                     found.append((x - place[0], y - place[1], art, count / whole_count))
                     break
             else:
-                art = np.pad(read_art(f'{out}/{name}.hdz'), ((margin * SCALE,) * 2, (margin * SCALE,) * 2, (0, 0)))
+                art = np.pad(read_art(f'{out}/{name}'), ((margin * SCALE,) * 2, (margin * SCALE,) * 2, (0, 0)))
                 art = art[y * SCALE:(y + part.shape[0] + 2 * margin) * SCALE, x * SCALE:(x + part.shape[1] + 2 * margin) * SCALE]
                 complete.append((part, count, art))
                 found.append((x, y, art, 1))
@@ -1450,7 +1465,7 @@ def fade_out(out, frames, names):
             picture = picture[border:-border, border:-border].round().astype(np.uint8)
             picture[picture[..., 3] == 0] = 0
             name = hashlib.md5(picture.tobytes() + repr(picture.shape).encode()).hexdigest()[:16]
-            write_art(f'{out}/{name}.hdz', picture)
+            write_art(f'{out}/{name}', picture)
         result.append(name)
     return result
 
@@ -1705,8 +1720,10 @@ def main():
             for frame, name in enumerate(names):
                 add_line(file_hash, frame, name, own)
     keep = {line.split()[2] for line in index}
-    for path in glob.glob(f'{out}/*.hdz'):
-        if os.path.basename(path)[:-4] not in keep:
+    for path in glob.glob(f'{out}/*.*'):
+        name, ending = os.path.splitext(os.path.basename(path))
+        # Pictures were stored as .hdz before
+        if ending in ('.hdz', '.part') or ending in ('.png', '.jpg') and name not in keep:
             os.remove(path)
     with open(f'{out}/index.txt', 'w', newline='\n') as f:
         f.write('\n'.join(index) + '\n')

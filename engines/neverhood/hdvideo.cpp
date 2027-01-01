@@ -76,7 +76,9 @@ bool HdVideo::openCodec() {
 	} else {
 #ifdef USE_VPX
 		_codec = new vpx_codec_ctx();
-		if (vpx_codec_dec_init(_codec, vpx_codec_vp9_dx(), nullptr, 0) == VPX_CODEC_OK)
+		// Large videos take a single thread too long for some frames
+		vpx_codec_dec_cfg_t config = {4, 0, 0};
+		if (vpx_codec_dec_init(_codec, vpx_codec_vp9_dx(), &config, 0) == VPX_CODEC_OK)
 			return true;
 		delete _codec;
 		_codec = nullptr;

@@ -286,7 +286,7 @@ void SmackerPlayer::updateFrame() {
 
 	if (_hdVideo && smackerFrame) {
 		_hdBoundFrame = smackerFrame;
-		_vm->_screen->getHdArt().bindVideo(smackerFrame, _hdVideo->getFrame(_smackerDecoder->getCurFrame()));
+		_vm->_screen->getHdArt().bindVideo(smackerFrame, _hdVideo->getFrame(_smackerDecoder->getCurFrame()), _doubleSurface);
 	}
 
 	if (_smackerFirst) {

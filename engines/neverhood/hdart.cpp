@@ -11,7 +11,10 @@
 #include "common/file.h"
 #include "common/fs.h"
 #include "common/textconsole.h"
+#include "graphics/blit.h"
 #include "graphics/cursorman.h"
+#include "image/jpeg.h"
+#include "image/png.h"
 #include "neverhood/hdart.h"
 #include "neverhood/screen.h"
 
@@ -54,8 +57,86 @@ bool HdArt::init(const Common::Path &path) {
 			_index[((uint64)fileHash << 32) | frameIndex] = entry;
 		}
 	}
+#if !defined(USE_PNG) || !defined(USE_JPEG)
+	warning("HdArt: This program was built without PNG or JPEG support, so most of the HD art can't be shown");
+#endif
 	_screen.create(640 * kHdScale, 480 * kHdScale, getFormat());
 	_enabled = true;
+	return true;
+}
+
+// Files end like this if they are complete. The PNG decoder ends the game otherwise
+static const uint32 kPngEnd = 0xAE426082;
+static const uint32 kJpegEnd = 0xFFD9;
+
+static bool loadPng(Common::SeekableReadStream &stream, Graphics::Surface &surface) {
+	stream.seek(-4, SEEK_END);
+	if (stream.readUint32BE() != kPngEnd)
+		return false;
+	stream.seek(0);
+	Image::PNGDecoder decoder;
+	if (!decoder.loadStream(stream) || decoder.getSurface()->format.isCLUT8())
+		return false;
+	const Graphics::Surface &picture = *decoder.getSurface();
+	surface.create(picture.w, picture.h, HdArt::getFormat());
+	return Graphics::crossBlit((byte *)surface.getPixels(), (const byte *)picture.getPixels(), surface.pitch, picture.pitch,
+		picture.w, picture.h, surface.format, picture.format);
+}
+
+static bool loadJpeg(Common::SeekableReadStream &stream, Graphics::Surface &surface) {
+	stream.seek(-2, SEEK_END);
+	if (stream.readUint16BE() != kJpegEnd)
+		return false;
+	stream.seek(0);
+	// The same as our format, but without transparency. The decoder writes that one directly
+	Image::JPEGDecoder decoder;
+	decoder.setOutputPixelFormat(Graphics::PixelFormat(4, 8, 8, 8, 0, 16, 8, 0, 24));
+	if (!decoder.loadStream(stream))
+		return false;
+	const Graphics::Surface &picture = *decoder.getSurface();
+	surface.create(picture.w, picture.h, HdArt::getFormat());
+	for (int y = 0; y < picture.h; y++) {
+		const uint32 *source = (const uint32 *)picture.getBasePtr(0, y);
+		uint32 *dest = (uint32 *)surface.getBasePtr(0, y);
+		for (int x = 0; x < picture.w; x++)
+			dest[x] = source[x] | 0xFF000000;
+	}
+	return true;
+}
+
+// The format before PNG and JPEG: the size, and the pixels compressed with gzip
+static bool loadHdz(Common::SeekableReadStream *file, Graphics::Surface &surface) {
+	Common::ScopedPtr<Common::SeekableReadStream> stream(Common::wrapCompressedReadStream(file));
+	if (!stream || stream->readUint32BE() != MKTAG('N', 'H', 'D', '1'))
+		return false;
+	const uint16 width = stream->readUint16LE();
+	const uint16 height = stream->readUint16LE();
+	surface.create(width * kHdScale, height * kHdScale, HdArt::getFormat());
+	const uint32 size = surface.pitch * surface.h;
+	return stream->read(surface.getPixels(), size) == size;
+}
+
+static bool loadPicture(const Common::Path &path, const Common::String &name, Graphics::Surface &surface) {
+	const Common::FSNode png(path.appendComponent(name + ".png"));
+	const Common::FSNode jpeg(path.appendComponent(name + ".jpg"));
+	const Common::FSNode hdz(path.appendComponent(name + ".hdz"));
+	const Common::FSNode &node = png.exists() ? png : jpeg.exists() ? jpeg : hdz;
+	Common::File *file = new Common::File();
+	if (!file->open(node)) {
+		delete file;
+		return false;
+	}
+	bool isLoaded;
+	if (&node == &hdz) {
+		isLoaded = loadHdz(file, surface); // Deletes the file
+	} else {
+		isLoaded = &node == &png ? loadPng(*file, surface) : loadJpeg(*file, surface);
+		delete file;
+	}
+	if (!isLoaded || surface.w % kHdScale || surface.h % kHdScale) {
+		warning("HdArt: Can't read the picture %s", name.c_str());
+		return false;
+	}
 	return true;
 }
 
@@ -69,25 +150,13 @@ HdImagePtr HdArt::getImage(uint32 fileHash, uint frameIndex) {
 		return _cache[name]._image;
 	}
 
-	Common::File *file = new Common::File();
-	if (!file->open(Common::FSNode(_path.appendComponent(name + ".hdz")))) {
-		delete file;
-		return HdImagePtr();
-	}
-	Common::ScopedPtr<Common::SeekableReadStream> stream(Common::wrapCompressedReadStream(file));
-	if (!stream || stream->readUint32BE() != MKTAG('N', 'H', 'D', '1'))
-		return HdImagePtr();
-
 	HdImagePtr image(new HdImage());
-	image->_width = stream->readUint16LE();
-	image->_height = stream->readUint16LE();
-	image->_palette = _index[key]._palette;
-	image->_surface.create(image->_width * kHdScale, image->_height * kHdScale, getFormat());
-	const uint32 size = image->_surface.pitch * image->_surface.h;
-	if (stream->read(image->_surface.getPixels(), size) != size) {
-		warning("HdArt: %s is truncated", name.c_str());
+	if (!loadPicture(_path, name, image->_surface))
 		return HdImagePtr();
-	}
+	image->_width = image->_surface.w / kHdScale;
+	image->_height = image->_surface.h / kHdScale;
+	image->_palette = _index[key]._palette;
+	const uint32 size = image->_surface.pitch * image->_surface.h;
 
 	CacheEntry entry;
 	entry._image = image;
@@ -123,8 +192,11 @@ void HdArt::bind(const Graphics::Surface *surface, uint32 fileHash, uint frameIn
 	}
 }
 
-void HdArt::bindVideo(const Graphics::Surface *surface, const HdImagePtr &image) {
-	if (image && image->_width == surface->w && image->_height == surface->h) {
+void HdArt::bindVideo(const Graphics::Surface *surface, const HdImagePtr &image, bool isDoubled) {
+	// Videos which the game shows at twice their size can already have all the
+	// pixels for that
+	const bool isFullSize = image && isDoubled && image->_width == surface->w * 2 && image->_height == surface->h * 2;
+	if (isFullSize || (image && image->_width == surface->w && image->_height == surface->h)) {
 		HdBinding binding;
 		binding._image = image;
 		_bindings[surface] = binding;
@@ -491,19 +563,17 @@ static inline uint32 mixQuarter(uint32 near, uint32 far) {
 	return averageUp(near, averageDown(near, far));
 }
 
-void HdArt::drawDoubleVideo(const Graphics::Surface &surface, int destX, int destY, const Graphics::Surface &backScreen) {
-	const HdImagePtr image = getBinding(&surface)._image;
-	if (!image || destX < 0 || destY < 0 || destX + surface.w * 2 > backScreen.w || destY + surface.h * 2 > backScreen.h)
-		return;
-	const int width = image->_surface.w, height = image->_surface.h;
+// Doubles the size of a picture
+static void enlarge(const Graphics::Surface &source, Graphics::Surface &screen, int destX, int destY) {
+	const int width = source.w, height = source.h;
 	Common::Array<uint32> mixed(width);
 	for (int y = 0; y < height * 2; y++) {
 		const int nearY = y / 2, farY = CLIP(nearY + ((y & 1) ? 1 : -1), 0, height - 1);
-		const uint32 *near = (const uint32 *)image->_surface.getBasePtr(0, nearY);
-		const uint32 *far = (const uint32 *)image->_surface.getBasePtr(0, farY);
+		const uint32 *near = (const uint32 *)source.getBasePtr(0, nearY);
+		const uint32 *far = (const uint32 *)source.getBasePtr(0, farY);
 		for (int x = 0; x < width; x++)
 			mixed[x] = mixQuarter(near[x], far[x]);
-		uint32 *dest = (uint32 *)_screen.getBasePtr(destX * kHdScale, destY * kHdScale + y);
+		uint32 *dest = (uint32 *)screen.getBasePtr(destX, destY + y);
 		dest[0] = mixed[0];
 		for (int x = 0; x < width - 1; x++) {
 			dest[x * 2 + 1] = mixQuarter(mixed[x], mixed[x + 1]);
@@ -511,6 +581,16 @@ void HdArt::drawDoubleVideo(const Graphics::Surface &surface, int destX, int des
 		}
 		dest[width * 2 - 1] = mixed[width - 1];
 	}
+}
+
+void HdArt::drawDoubleVideo(const Graphics::Surface &surface, int destX, int destY, const Graphics::Surface &backScreen) {
+	const HdImagePtr image = getBinding(&surface)._image;
+	if (!image || destX < 0 || destY < 0 || destX + surface.w * 2 > backScreen.w || destY + surface.h * 2 > backScreen.h)
+		return;
+	if (image->_width == surface.w * 2)
+		_screen.copyRectToSurface(image->_surface, destX * kHdScale, destY * kHdScale, Common::Rect(image->_surface.w, image->_surface.h));
+	else
+		enlarge(image->_surface, _screen, destX * kHdScale, destY * kHdScale);
 
 	// Subtitles are only in the back screen, where it differs from the video
 	for (int y = 0; y < surface.h * 2; y++) {

@@ -61,7 +61,7 @@ class Pairs(IterableDataset):
         self.films = glob.glob(f'{data}/films/*.png')  # Tiles from claymation films, see films.py
         self.out_of_focus, self.cutouts = out_of_focus, cutouts
         self.sculpted, self.share = sorted(glob.glob(f'{data}/sculpted/*.png'))[TEST_SCENES:], sculpted  # See sculpt.py
-        self.rooms, self.corners = sorted(glob.glob(f'{data}/rooms/*.png'))[TEST_SCENES:], rooms  # See rooms.py
+        self.rooms, self.corners = sorted(glob.glob(f'{data}/rooms/*.png'))[TEST_SCENES:], rooms  # See room_scenes.py
         if only_clay:
             self.textures, self.photos, self.films = glob.glob(f'{data}/acg/Clay*_Color.jpg'), [], []
 
@@ -179,7 +179,7 @@ def main():
     parser.add_argument('--sculpted', type=float, default=0, help='how many of the scenes come from sculpt.py')
     parser.add_argument('--characters', type=float, default=0, help='how many of the cut-outs come from characters.py')
     parser.add_argument('--cutouts', type=float, default=0.4, help='how many pictures are figures which are cut out')
-    parser.add_argument('--rooms', type=float, default=0, help='how many of the scenes come from rooms.py')
+    parser.add_argument('--rooms', type=float, default=0, help='how many of the scenes come from room_scenes.py')
     parser.add_argument('--free', type=float, default=0, help='0.8 lets the model make up fine texture, 0 punishes it')
     parser.add_argument('--rate', type=float, default=2e-4, help='learning rate')
     parser.add_argument('--batch', type=int, default=16)

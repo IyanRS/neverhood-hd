@@ -9,7 +9,7 @@ files, no upscaled art and no screenshots here, and none may be added.
 - `tests/`: small scripts to measure and compare models. Quick and dense, not meant to be pretty.
 - `game-tests/`: plays the game without a window from scripts and compares the pictures, see `game-tests/play.py`.
 - `logs/`: training logs. `setup/`: first downloads, training shortcuts and previews.
-- `../training/`: `characters.py`, `rooms.py` and new options in `scenes.py`, `sculpt.py` and `train.py`.
+- `../training/`: `characters.py`, `room_scenes.py` and new options in `scenes.py`, `sculpt.py` and `train.py`.
 
 ## Models
 
@@ -123,7 +123,7 @@ Next steps:
 Everything that isn't in the repository can be made again:
 
 1. Follow `../training/README.md` for the downloads and the basic pictures.
-2. In `../training`: `python characters.py --data data --count 6000`, `python rooms.py --data data --count 3000 --workers 7` (about
+2. In `../training`: `python characters.py --data data --count 6000`, `python room_scenes.py --data data --count 3000 --workers 7` (about
    40 minutes), and `python sculpt.py --data data --count 5000 --skin 0.95` in another folder for the textured clay.
 3. The scripts here have fixed paths from the old Windows computer: `D:/neverhood-hd/repo` is this repository, `D:/neverhood-train`
    the training folder (`runs/` has the checkpoints), `D:/neverhood-scratch` a folder for the scripts in `tests/` and their results

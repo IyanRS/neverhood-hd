@@ -1,6 +1,6 @@
 """Makes pictures of corners, edges, openings and objects in rooms made of clay, in real 3D.
 
-    python rooms.py --data DATA --count 3000 --workers 8
+    python room_scenes.py --data DATA --count 3000 --workers 8
 
 Every ray goes through a room made of simple shapes with uneven surfaces. The light, the soft shadows and the dark corners
 come from the shapes. The picture shows a small part of the room, as large as in the game.
